@@ -52,7 +52,15 @@ class _ResmgrShellState extends State<ResmgrShell> {
       body: Stack(
         children: [
           Positioned.fill(child: AmbientBackground(palette: palette)),
-          Column(
+          // 1920x1080 设计画布：FittedBox 等比缩放适配 1440x900 等分辨率，
+          // 只缩放不重排；黑底留白与背景同色不可见。
+          Center(
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: SizedBox(
+                width: 1920,
+                height: 1080,
+                child: Column(
         children: [
           _TopBar(
             palette: palette,
@@ -91,6 +99,9 @@ class _ResmgrShellState extends State<ResmgrShell> {
           _StatusBar(palette: palette, state: state, snap: snap),
         ],
       ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -117,16 +128,20 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 46,
+      height: 26,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
           children: [
             Expanded(
               child: Text(
                 infoLine,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: palette.textDim, fontSize: 12),
+                style: TextStyle(
+                  color: palette.textDim,
+                  fontSize: 11.5,
+                  fontFamily: 'monospace',
+                ),
               ),
             ),
             if (battery != null) _BatteryChip(palette: palette, battery: battery!),
@@ -134,13 +149,13 @@ class _TopBar extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 10),
                 child: Text(
-                  '↑ ${formatUptime(uptime!)}',
-                  style: TextStyle(color: palette.textDim, fontSize: 12, fontFamily: 'monospace'),
+                  'up ${formatUptime(uptime!)}',
+                  style: TextStyle(color: palette.textDim, fontSize: 11, fontFamily: 'monospace'),
                 ),
               ),
             Text(
               '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}',
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
             ),
             const SizedBox(width: 10),
             IconButton(
@@ -246,9 +261,9 @@ class _TabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 40,
+      height: 24,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
           children: [
             for (var i = 0; i < _tabs.length; i++)
@@ -258,7 +273,7 @@ class _TabBar extends StatelessWidget {
                   onTap: () => state.setView(i),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                     decoration: BoxDecoration(
                       gradient: state.viewIndex == i
                           ? LinearGradient(colors: [
@@ -277,14 +292,15 @@ class _TabBar extends StatelessWidget {
                       children: [
                         Icon(
                           _tabs[i].$1,
-                          size: 15,
+                          size: 13,
                           color: state.viewIndex == i ? palette.accent : palette.textDim,
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 5),
                         Text(
                           _tabs[i].$2,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 11,
+                            fontFamily: 'monospace',
                             color: state.viewIndex == i ? palette.text : palette.textDim,
                             fontWeight: state.viewIndex == i ? FontWeight.w600 : FontWeight.w400,
                           ),
@@ -312,19 +328,20 @@ class _StatusBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 26,
+      height: 20,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Row(
           children: [
             Text(
-              '采样 ${state.tickMs.round()}ms · 进程刷新 ${state.procTickMs.round()}ms',
-              style: TextStyle(color: palette.textDim, fontSize: 11, fontFamily: 'monospace'),
+              '滚轮滚动 · 右键菜单 · 点表头排序 · 点盒跳转',
+              style: TextStyle(color: palette.textDim, fontSize: 10.5, fontFamily: 'monospace'),
             ),
             const SizedBox(width: 14),
             Text(
-              '进程 ${snap?.procs?.length ?? 0}',
-              style: TextStyle(color: palette.textDim, fontSize: 11, fontFamily: 'monospace'),
+              '采样 ${state.tickMs.round()}ms · 进程 ${state.procTickMs.round()}ms · '
+              '进程数 ${snap?.procs?.length ?? 0}',
+              style: TextStyle(color: palette.textDim, fontSize: 10.5, fontFamily: 'monospace'),
             ),
             const Spacer(),
             if (state.service.lastErrors.isNotEmpty)

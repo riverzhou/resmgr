@@ -49,15 +49,16 @@ class ResmgrPalette {
   }
 
   static const List<ResmgrPalette> all = [
+    // btop 同款纯黑底 + 灰细边框（默认主题）
     ResmgrPalette(
       name: 'Obsidian',
       dark: true,
-      bg: Color(0xFF0A0E16),
-      surface: Color(0xFF111826),
-      surfaceAlt: Color(0xFF0D1320),
-      border: Color(0x14FFFFFF),
-      text: Color(0xFFE6EDF7),
-      textDim: Color(0xFF8494AD),
+      bg: Color(0xFF000000),
+      surface: Color(0xFF0B0D10),
+      surfaceAlt: Color(0xFF07090B),
+      border: Color(0xFF343A40),
+      text: Color(0xFFE8EAED),
+      textDim: Color(0xFF8B949E),
       accent: Color(0xFF4FC3F7),
       accent2: Color(0xFF9C7CFF),
     ),

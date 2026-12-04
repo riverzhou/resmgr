@@ -364,6 +364,175 @@ class _ReadoutGraphState extends State<ReadoutGraph> {
   }
 }
 
+/// btop 式像素历史图：离散色块自底向上填充（braille 观感）。
+class PixelGraph extends StatelessWidget {
+  const PixelGraph({super.key, required this.data, required this.color, this.max});
+
+  final List<double> data;
+  final Color color;
+
+  /// 纵轴上限；null 自适应。
+  final double? max;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _PixelPainter(data: data, color: color, max: max),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _PixelPainter extends CustomPainter {
+  _PixelPainter({required this.data, required this.color, required this.max});
+
+  static const block = 3.0;
+  static const cell = 4.0; // block + gap
+
+  final List<double> data;
+  final Color color;
+  final double? max;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = data.length;
+    if (n == 0) return;
+    final cols = (size.width / cell).floor();
+    if (cols <= 0) return;
+    final take = n < cols ? n : cols;
+    var m = max;
+    if (m == null || m <= 0) {
+      m = data.sublist(n - take).reduce((a, b) => a > b ? a : b) * 1.15;
+      if (m <= 1) m = 1;
+    }
+    final rows = (size.height / cell).floor();
+    final paint = Paint()..color = color.withValues(alpha: 0.92);
+    final top = Paint()..color = Color.alphaBlend(Colors.white.withValues(alpha: 0.35), color);
+    for (var i = 0; i < take; i++) {
+      final v = data[n - take + i];
+      final blocks = (v / m * rows).round();
+      // 最新采样靠右
+      final x = size.width - (i + 1) * cell;
+      for (var k = 0; k < blocks; k++) {
+        final y = size.height - (k + 1) * cell;
+        canvas.drawRect(
+          Rect.fromLTWH(x, y, block, block),
+          k == blocks - 1 ? top : paint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PixelPainter old) =>
+      old.data != data || old.color != color || old.max != max;
+}
+
+/// btop mem 盒式像素堆叠图：多层色块按时间堆叠。
+class PixelStacked extends StatelessWidget {
+  const PixelStacked({super.key, required this.layers});
+
+  /// 自底向上：(values, color)。
+  final List<({List<double> values, Color color})> layers;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _PixelStackedPainter(layers: layers),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _PixelStackedPainter extends CustomPainter {
+  _PixelStackedPainter({required this.layers});
+
+  static const block = 3.0;
+  static const cell = 4.0;
+
+  final List<({List<double> values, Color color})> layers;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (layers.isEmpty) return;
+    var n = layers.first.values.length;
+    for (final l in layers) {
+      if (l.values.length < n) n = l.values.length;
+    }
+    final cols = (size.width / cell).floor();
+    if (n == 0 || cols <= 0) return;
+    final take = n < cols ? n : cols;
+    var maxTotal = 0.0;
+    for (var i = 0; i < take; i++) {
+      var running = 0.0;
+      for (final l in layers) {
+        running += l.values[l.values.length - take + i];
+      }
+      if (running > maxTotal) maxTotal = running;
+    }
+    if (maxTotal <= 0) maxTotal = 1;
+    final rows = (size.height / cell).floor();
+    for (var i = 0; i < take; i++) {
+      final x = size.width - (i + 1) * cell;
+      var running = 0.0;
+      for (final l in layers) {
+        final v = l.values[l.values.length - take + i];
+        final lo = (running / maxTotal * rows).round();
+        final hi = ((running + v) / maxTotal * rows).round();
+        final paint = Paint()..color = l.color.withValues(alpha: 0.9);
+        for (var k = lo; k < hi && k < rows; k++) {
+          canvas.drawRect(
+            Rect.fromLTWH(x, size.height - (k + 1) * cell, block, block),
+            paint,
+          );
+        }
+        running += v;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PixelStackedPainter old) => old.layers != layers;
+}
+
+/// btop 式块状进度条。
+class BlockBar extends StatelessWidget {
+  const BlockBar({
+    super.key,
+    required this.fraction,
+    required this.color,
+    this.blocks = 24,
+    this.height = 8,
+  });
+
+  /// 0..1
+  final double fraction;
+  final Color color;
+  final int blocks;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final filled = (fraction.clamp(0, 1) * blocks).round();
+    return SizedBox(
+      height: height,
+      child: Row(
+        children: [
+          for (var i = 0; i < blocks; i++)
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 0.5),
+                color: i < filled
+                    ? color
+                    : Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 堆叠历史图（btop mem 盒式）：多层色带按时间堆叠填充。
 ///
 /// [layers] 自底向上；各层 [values] 长度应一致（不一致时按最短对齐）。

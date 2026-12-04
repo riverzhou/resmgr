@@ -54,14 +54,15 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 300));
 
+    // btop 布局：CPU 盒在左、信息面板（每核网格 C0）在右
     final cpu = find.text('CPU').first;
-    final gpu = find.text('GPU · RTX 4090').first;
+    final core = find.text('C0').first;
     expect(cpu, findsOneWidget);
-    expect(gpu, findsOneWidget);
+    expect(core, findsOneWidget);
     final cpuRect = tester.getRect(cpu);
-    final gpuRect = tester.getRect(gpu);
-    debugPrint('cpu=$cpuRect gpu=$gpuRect');
-    expect(gpuRect.left, greaterThan(cpuRect.left + 400));
+    final coreRect = tester.getRect(core);
+    debugPrint('cpu=$cpuRect core=$coreRect');
+    expect(coreRect.left, greaterThan(cpuRect.left + 400));
     state.dispose();
     service.dispose();
   });

@@ -7,7 +7,12 @@ import '../util/format.dart';
 import '../widgets/box_shell.dart';
 import '../widgets/graph.dart';
 
-/// 总览页：btop 式盒网格（CPU/GPU/内存/磁盘/网络/Top 进程），鼠标优先交互。
+/// 总览页：btop 式三栏布局复刻。
+///
+/// 布局（设计画布 1920x1080 内）：
+/// - 第一行：CPU 盒（像素图 + total/gpu-totals 切换）+ CPU 信息面板（每核网格/GPU/Load）
+/// - 第二行：左栏（mem 堆叠像素图 / disks 容量条 / net 像素图）+ io 像素图列 + proc 全量表
+/// 所有图形为离散色块像素风（btop braille 观感），等宽字体、方角盒、纯黑底。
 class OverviewView extends StatelessWidget {
   const OverviewView({super.key, required this.state});
 
@@ -17,111 +22,87 @@ class OverviewView extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ResmgrPalette.all[state.paletteIndex.clamp(0, ResmgrPalette.all.length - 1)];
     final snap = state.latest;
-    // 门控放宽到 info：cpu/mem 未就绪时盒内显示"采集中"占位，首屏不空等
     if (snap == null) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    // 盒可见性由设置驱动（btop presets 式布局自定义），按两列自动分行
-    final boxes = <Widget>[
-      if (!state.isBoxHidden('cpu')) _CpuBox(palette: p, state: state, snap: snap),
-      if (!state.isBoxHidden('gpu')) _gpuBox(p, state, snap),
-      if (!state.isBoxHidden('mem')) _memBox(p, state, snap),
-      if (!state.isBoxHidden('disk')) _diskBox(p, state, snap),
-      if (!state.isBoxHidden('net')) _netBox(p, state, snap),
-      if (!state.isBoxHidden('proc')) _procBox(p, state, snap),
+    // 盒可见性（设置页开关）
+    final showCpu = !state.isBoxHidden('cpu');
+    final showGpu = !state.isBoxHidden('gpu');
+    final showMem = !state.isBoxHidden('mem');
+    final showDisk = !state.isBoxHidden('disk');
+    final showNet = !state.isBoxHidden('net');
+    final showProc = !state.isBoxHidden('proc');
+
+    final colA = <Widget>[
+      if (showMem)
+        SizedBox(height: 316, child: _MemBox(palette: p, state: state, snap: snap)),
+      if (showDisk)
+        SizedBox(height: 202, child: _DisksBox(palette: p, state: state, snap: snap)),
+      if (showNet)
+        SizedBox(height: 198, child: _NetBox(palette: p, state: state, snap: snap)),
     ];
-    if (boxes.isEmpty) {
-      return Center(
-        child: Text(
-          '所有盒均已隐藏 —— 到设置页重新勾选',
-          style: TextStyle(color: p.textDim, fontSize: 13),
+
+    final content = Column(
+      children: [
+        // 第一行：CPU + 信息面板
+        SizedBox(
+          height: 270,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showCpu) ...[
+                Expanded(flex: 62, child: _BtopCpuBox(palette: p, state: state, snap: snap)),
+                const SizedBox(width: 8),
+              ],
+              Expanded(flex: showCpu ? 38 : 100, child: _CpuInfoPanel(palette: p, snap: snap, showGpu: showGpu)),
+            ],
+          ),
         ),
-      );
-    }
-    // 首帧交错入场：淡入 + 上浮
-    final entered = <Widget>[
-      for (var i = 0; i < boxes.length; i++)
-        _Enter(delay: Duration(milliseconds: 60 * i), child: boxes[i]),
-    ];
-    // 窄窗（<980px）自动单列，保证盒内图形可读
+        const SizedBox(height: 8),
+        // 第二行：左栏 / io / proc（设计画布固定高度，整体等比缩放不重排）
+        SizedBox(
+          height: 732,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: 880,
+                child: Column(
+                  children: [
+                    for (var i = 0; i < colA.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      colA[i],
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 220,
+                child: _IoBox(palette: p, state: state, snap: snap),
+              ),
+              const SizedBox(width: 8),
+              if (showProc) Expanded(child: _ProcBox(palette: p, state: state, snap: snap)),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    // 自适配：父约束不足设计画布（1920x1010）时整体等比缩放，不重排
     return LayoutBuilder(
       builder: (context, constraints) {
-        final cols = constraints.maxWidth < 980 ? 1 : 2;
-        final rows = <Widget>[];
-        for (var i = 0; i < entered.length; i += cols) {
-          rows.add(
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: entered[i]),
-                  if (cols == 2 && i + 1 < entered.length) ...[
-                    const _Gap(),
-                    Expanded(child: entered[i + 1]),
-                  ],
-                ],
-              ),
-            ),
+        if (constraints.maxWidth < 1920 || constraints.maxHeight < 1010) {
+          return FittedBox(
+            fit: BoxFit.contain,
+            child: SizedBox(width: 1920, height: 1010, child: content),
           );
         }
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-          child: Column(children: rows),
-        );
+        return content;
       },
     );
   }
-}
-
-/// 入场动画：延迟后淡入 + 轻微上浮，仅播放一次。
-class _Enter extends StatefulWidget {
-  const _Enter({required this.delay, required this.child});
-
-  final Duration delay;
-  final Widget child;
-
-  @override
-  State<_Enter> createState() => _EnterState();
-}
-
-class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
-
-  @override
-  void initState() {
-    super.initState();
-    Future.delayed(widget.delay, () {
-      if (mounted) _ctrl.forward();
-    });
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final curved = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(curved),
-        child: widget.child,
-      ),
-    );
-  }
-}
-
-class _Gap extends StatelessWidget {
-  const _Gap();
-
-  @override
-  Widget build(BuildContext context) => const SizedBox(width: 12, height: 12);
 }
 
 class _DimChip extends StatelessWidget {
@@ -132,39 +113,31 @@ class _DimChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: palette.text.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(color: palette.textDim, fontSize: 11, fontFamily: 'monospace'),
-      ),
+    return Text(
+      text,
+      style: TextStyle(color: palette.textDim, fontSize: 11, fontFamily: 'monospace'),
     );
   }
 }
 
-/// CPU 盒：btop 式 "total / gpu-totals" 切换芯片 + 每核竖条 + 指标芯片。
-class _CpuBox extends StatefulWidget {
-  const _CpuBox({required this.palette, required this.state, required this.snap});
+/// CPU 盒：像素历史图 + btop 式 total/gpu-totals 切换。
+class _BtopCpuBox extends StatefulWidget {
+  const _BtopCpuBox({required this.palette, required this.state, required this.snap});
 
   final ResmgrPalette palette;
   final AppState state;
   final Snapshot snap;
 
   @override
-  State<_CpuBox> createState() => _CpuBoxState();
+  State<_BtopCpuBox> createState() => _BtopCpuBoxState();
 }
 
-class _CpuBoxState extends State<_CpuBox> {
+class _BtopCpuBoxState extends State<_BtopCpuBox> {
   bool _showGpu = false;
 
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    final state = widget.state;
     final snap = widget.snap;
     final cpu = snap.cpu;
     final gpuKey =
@@ -180,67 +153,42 @@ class _CpuBoxState extends State<_CpuBox> {
         children: [
           _MiniToggle(
             palette: p,
-            label: '总',
+            label: 'total',
             active: !_showGpu,
             onTap: () => setState(() => _showGpu = false),
           ),
           const SizedBox(width: 4),
           _MiniToggle(
             palette: p,
-            label: 'GPU',
+            label: 'gpu-totals',
             active: _showGpu,
             onTap: () => setState(() => _showGpu = true),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 10),
           ValueChip(palette: p, text: pct == null ? '…' : formatPct(pct)),
+          if (cpu?.tempC != null) ...[
+            const SizedBox(width: 8),
+            _DimChip(palette: p, text: formatTemp(cpu!.tempC)),
+          ],
         ],
       ),
-      onTap: () => state.setView(1),
+      onTap: () => widget.state.setView(1),
       child: cpu == null
-          ? _Placeholder(palette: p, height: 150, text: 'CPU 采集中…')
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  height: 90,
-                  child: ReadoutGraph(
-                    data: useGpu
-                        ? state.history.get('gpu.$gpuKey.usage')
-                        : state.history.get('cpu.total'),
-                    color: useGpu ? p.series[3] : p.series[0],
-                    max: 100,
-                    formatter: (v) => '${v.toStringAsFixed(1)}%',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                CoreBars(
-                  values: [for (final c in cpu.cores) c.usage],
-                  colorFor: p.usageColor,
-                  tooltipFor: (i, v) =>
-                      'Core $i · ${formatPct(v)} · ${formatFreq(cpu.freqMhz)}',
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _DimChip(palette: p, text: formatFreq(cpu.freqMhz)),
-                    _DimChip(palette: p, text: formatTemp(cpu.tempC)),
-                    if (cpu.loadAvg.isNotEmpty)
-                      _DimChip(
-                        palette: p,
-                        text: 'load ${cpu.loadAvg.map((e) => e.toStringAsFixed(2)).join(' / ')}',
-                      ),
-                    _DimChip(palette: p, text: '${cpu.logicalCores} 逻辑核'),
-                  ],
-                ),
-              ],
+          ? const Center(child: Text('采集中…', style: TextStyle(fontFamily: 'monospace')))
+          : SizedBox(
+              height: 200,
+              child: PixelGraph(
+                data: useGpu
+                    ? widget.state.history.get('gpu.$gpuKey.usage')
+                    : widget.state.history.get('cpu.total'),
+                color: useGpu ? p.series[3] : p.series[0],
+                max: 100,
+              ),
             ),
     );
   }
 }
 
-/// 小型切换芯片（盒头内）。
 class _MiniToggle extends StatelessWidget {
   const _MiniToggle({
     required this.palette,
@@ -259,10 +207,9 @@ class _MiniToggle extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
           color: active ? palette.accent.withValues(alpha: 0.18) : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
           border: Border.all(
             color: active ? palette.accent.withValues(alpha: 0.5) : palette.border,
           ),
@@ -280,378 +227,624 @@ class _MiniToggle extends StatelessWidget {
   }
 }
 
-/// 采集中的占位（避免首屏空白）。
-class _Placeholder extends StatelessWidget {
-  const _Placeholder({required this.palette, required this.height, required this.text});
+/// CPU 信息面板（btop "M2 Pro" 式）：每核网格 + GPU + Load avg。
+class _CpuInfoPanel extends StatelessWidget {
+  const _CpuInfoPanel({required this.palette, required this.snap, this.showGpu = true});
 
   final ResmgrPalette palette;
-  final double height;
-  final String text;
+  final Snapshot snap;
+  final bool showGpu;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final cpu = snap.cpu;
+    final info = snap.info;
+    final gpu = snap.gpus.isEmpty ? null : snap.gpus.first;
+    return BoxShell(
+      palette: p,
+      title: info.cpuName.length > 40 ? info.cpuName.substring(0, 40) : info.cpuName,
+      icon: Icons.developer_board_rounded,
+      child: cpu == null
+          ? const Center(child: Text('采集中…', style: TextStyle(fontFamily: 'monospace')))
+          : SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _InfoRow(
+                    palette: p,
+                    label: 'CPU',
+                    fraction: cpu.usage / 100,
+                    color: p.accent,
+                    right: '${formatPct(cpu.usage, 0)}  ${formatTemp(cpu.tempC)}',
+                  ),
+                  const SizedBox(height: 6),
+                  // 每核网格：两列
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 2,
+                    children: [
+                      for (var i = 0; i < cpu.cores.length; i++)
+                        SizedBox(
+                          width: 330,
+                          child: _InfoRow(
+                            palette: p,
+                            label: 'C$i',
+                            fraction: cpu.cores[i].usage / 100,
+                            color: p.usageColor(cpu.cores[i].usage),
+                            right: formatPct(cpu.cores[i].usage, 0),
+                            compact: true,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (gpu != null && showGpu)
+                    _InfoRow(
+                      palette: p,
+                      label: 'GPU',
+                      fraction: (gpu.usage ?? 0) / 100,
+                      color: p.series[3],
+                      right: '${formatPct(gpu.usage ?? 0, 0)}  '
+                          '${gpu.memUsedMiB ?? 0}G/${gpu.memTotalMiB ?? 0}G  '
+                          '${formatTemp(gpu.tempC)}'
+                          '${gpu.powerW == null ? '' : '  ${gpu.powerW!.toStringAsFixed(1)}W'}',
+                    ),
+                  if (cpu.loadAvg.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    _DimChip(
+                      palette: p,
+                      text: 'Load avg: ${cpu.loadAvg.map((e) => e.toStringAsFixed(2)).join('  ')}'
+                          '   freq ${formatFreq(cpu.freqMhz)}',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+    );
+  }
+
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({
+    required this.palette,
+    required this.label,
+    required this.fraction,
+    required this.color,
+    required this.right,
+    this.compact = false,
+  });
+
+  final ResmgrPalette palette;
+  final String label;
+  final double fraction;
+  final Color color;
+  final String right;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: height,
-      child: Center(
-        child: Text(
-          text,
-          style: TextStyle(color: palette.textDim, fontSize: 11.5, fontFamily: 'monospace'),
-        ),
-      ),
-    );
-  }
-}
-
-Widget _gpuBox(ResmgrPalette p, AppState state, Snapshot snap) {
-  if (snap.gpus.isEmpty) {
-    return BoxShell(
-      palette: p,
-      title: 'GPU',
-      icon: Icons.videogame_asset_rounded,
-      child: Text(
-        '未检测到 GPU 数据（该平台/设备暂不支持）',
-        style: TextStyle(color: p.textDim, fontSize: 12),
-      ),
-    );
-  }
-  final g = snap.gpus.first;
-  final key = g.name.replaceAll(RegExp(r'\W+'), '');
-  return BoxShell(
-    palette: p,
-    title: 'GPU · ${g.name}',
-    icon: Icons.videogame_asset_rounded,
-    trailing: ValueChip(palette: p, text: g.usage == null ? '?' : formatPct(g.usage!)),
-    onTap: () => state.setView(1),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          height: 56,
-          child: ReadoutGraph(
-            data: state.history.get('gpu.$key.usage'),
-            color: p.series[3],
-            max: 100,
-            formatter: (v) => '${v.toStringAsFixed(1)}%',
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (g.memTotalMiB != null) ...[
-          StackedBar(
-            segments: [
-              (value: (g.memUsedMiB ?? 0).toDouble(), color: p.series[3], label: '显存已用'),
-              (
-                value: (g.memTotalMiB! - (g.memUsedMiB ?? 0)).toDouble(),
-                color: p.textDim.withValues(alpha: 0.35),
-                label: '显存空闲',
+      height: compact ? 17 : 20,
+      child: Row(
+        children: [
+          SizedBox(
+            width: compact ? 30 : 40,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: palette.textDim,
+                fontSize: compact ? 10.5 : 11.5,
+                fontFamily: 'monospace',
               ),
-            ],
-            height: 8,
+            ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            '显存 ${g.memUsedMiB ?? 0}/${g.memTotalMiB} MiB',
-            style: TextStyle(color: p.textDim, fontSize: 11, fontFamily: 'monospace'),
+          Expanded(
+            child: BlockBar(
+              fraction: fraction,
+              color: color,
+              blocks: compact ? 16 : 28,
+              height: compact ? 7 : 9,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: compact ? 46 : 150,
+            child: Text(
+              right,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: palette.text,
+                fontSize: compact ? 10.5 : 11.5,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
         ],
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final e in g.engines.entries)
-              ValueChip(palette: p, text: '${e.key} ${formatPct(e.value)}'),
-            _DimChip(palette: p, text: formatTemp(g.tempC)),
-            if (g.powerW != null)
-              _DimChip(palette: p, text: '${g.powerW!.toStringAsFixed(0)} W'),
-          ],
-        ),
-      ],
-    ),
-  );
-}
-
-Widget _memBox(ResmgrPalette p, AppState state, Snapshot snap) {
-  final mem = snap.mem;
-  if (mem == null) {
-    return BoxShell(
-      palette: p,
-      title: '内存',
-      icon: Icons.storage_rounded,
-      child: _Placeholder(palette: p, height: 120, text: '内存采集中…'),
+      ),
     );
   }
-  return BoxShell(
-    palette: p,
-    title: '内存',
-    icon: Icons.storage_rounded,
-    trailing: ValueChip(palette: p, text: '${mem.usedMiB}/${mem.totalMiB} MiB'),
-    onTap: () => state.setView(1),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        StackedBar(
-          segments: [
-            (value: mem.usedMiB.toDouble(), color: const Color(0xFFFF6B6B), label: '已用'),
-            if ((mem.cachedMiB ?? 0) > 0)
-              (value: mem.cachedMiB!.toDouble(), color: p.series[1], label: '缓存'),
-            if ((mem.buffersMiB ?? 0) > 0)
-              (value: mem.buffersMiB!.toDouble(), color: p.series[5], label: '缓冲'),
-            (value: mem.availableMiB.toDouble(), color: p.series[0].withValues(alpha: 0.45), label: '可用'),
-          ],
-        ),
-        const SizedBox(height: 8),
-        // btop mem 盒式堆叠历史：已用/缓冲/缓存/可用 分段色带
-        SizedBox(
-          height: 90,
-          child: StackedHistoryGraph(
-            layers: [
-              (values: state.history.get('mem.used'), color: const Color(0xFFFF6B6B), label: '已用'),
-              (values: state.history.get('mem.buffers'), color: p.series[5], label: '缓冲'),
-              (values: state.history.get('mem.cached'), color: p.series[1], label: '缓存'),
-              (
-                values: state.history.get('mem.avail'),
-                color: p.series[0].withValues(alpha: 0.35),
-                label: '可用',
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 40,
-          child: ReadoutGraph(
-            data: state.history.get('mem.swap.pct'),
-            color: p.series[2],
-            max: 100,
-            formatter: (v) => 'swap ${v.toStringAsFixed(0)}%',
-          ),
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            _DimChip(palette: p, text: 'avail ${mem.availableMiB} MiB'),
-            if (mem.cachedMiB != null) _DimChip(palette: p, text: 'cache ${mem.cachedMiB} MiB'),
-            if (mem.swapTotalMiB != null && mem.swapTotalMiB! > 0)
-              _DimChip(palette: p, text: 'swap ${mem.swapUsedMiB}/${mem.swapTotalMiB} MiB'),
-          ],
-        ),
-      ],
-    ),
-  );
 }
 
-Widget _diskBox(ResmgrPalette p, AppState state, Snapshot snap) {
-  return BoxShell(
-    palette: p,
-    title: '磁盘',
-    icon: Icons.album_rounded,
-    onTap: () => state.setView(1),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final d in snap.disks)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        d.name,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    _DimChip(palette: p, text: 'R ${formatBps(d.readBps)}'),
-                    const SizedBox(width: 6),
-                    _DimChip(palette: p, text: 'W ${formatBps(d.writeBps)}'),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 26,
-                        child: ReadoutGraph(
-                          data: state.history.get('disk.${d.id}.r'),
-                          color: p.series[2],
-                          formatter: formatBps,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: SizedBox(
-                        height: 26,
-                        child: ReadoutGraph(
-                          data: state.history.get('disk.${d.id}.w'),
-                          color: p.series[6],
-                          formatter: formatBps,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (d.sizeBytes != null) ...[
-                  const SizedBox(height: 4),
-                  StackedBar(
-                    segments: [
-                      (
-                        value: (d.sizeBytes! - (d.freeBytes ?? 0)).toDouble(),
-                        color: p.accent,
-                        label: '已用',
-                      ),
-                      (value: (d.freeBytes ?? 0).toDouble(), color: p.textDim.withValues(alpha: 0.3), label: '空闲'),
-                    ],
-                    height: 5,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${formatBytes(d.sizeBytes! - (d.freeBytes ?? 0))} / ${formatBytes(d.sizeBytes!)}'
-                    '${d.tempC == null ? '' : ' · ${formatTemp(d.tempC)}'}',
-                    style: TextStyle(color: p.textDim, fontSize: 10.5, fontFamily: 'monospace'),
-                  ),
-                ],
-              ],
+/// mem 盒：像素堆叠历史 + 标签行。
+class _MemBox extends StatelessWidget {
+  const _MemBox({required this.palette, required this.state, required this.snap});
+
+  final ResmgrPalette palette;
+  final AppState state;
+  final Snapshot snap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final mem = snap.mem;
+    return BoxShell(
+      palette: p,
+      title: 'mem',
+      icon: Icons.storage_rounded,
+      trailing: mem == null
+          ? null
+          : _DimChip(
+              palette: p,
+              text: 'Used: ${formatBytes(mem.usedMiB * 1024 * 1024)} / '
+                  '${formatBytes(mem.totalMiB * 1024 * 1024)}  ${formatPct(mem.usedPct, 0)}',
             ),
-          ),
-      ],
-    ),
-  );
-}
-
-Widget _netBox(ResmgrPalette p, AppState state, Snapshot snap) {
-  return BoxShell(
-    palette: p,
-    title: '网络',
-    icon: Icons.network_wifi_rounded,
-    onTap: () => state.setView(1),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final n in snap.nets)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      onTap: () => state.setView(1),
+      child: mem == null
+          ? const Center(child: Text('采集中…', style: TextStyle(fontFamily: 'monospace')))
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        n.iface,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    _DimChip(palette: p, text: '↓ ${formatBps(n.downBps)}'),
-                    const SizedBox(width: 6),
-                    _DimChip(palette: p, text: '↑ ${formatBps(n.upBps)}'),
-                  ],
-                ),
-                const SizedBox(height: 4),
                 SizedBox(
-                  height: 30,
-                  child: SeriesGraph(
-                    data: state.history.get('net.${n.iface}.d'),
-                    second: state.history.get('net.${n.iface}.u'),
-                    color: p.series[0],
-                    secondColor: p.series[2],
+                  height: 150,
+                  child: PixelStacked(
+                    layers: [
+                      (values: state.history.get('mem.used'), color: const Color(0xFFE5534B)),
+                      (values: state.history.get('mem.buffers'), color: p.series[5]),
+                      (values: state.history.get('mem.cached'), color: p.series[1]),
+                      (
+                        values: state.history.get('mem.avail'),
+                        color: p.series[0].withValues(alpha: 0.45),
+                      ),
+                    ],
                   ),
                 ),
-                Text(
-                  '累计 ↓${formatBytes(n.totalDownBytes)} ↑${formatBytes(n.totalUpBytes)}',
-                  style: TextStyle(color: p.textDim, fontSize: 10.5, fontFamily: 'monospace'),
-                ),
+                const SizedBox(height: 6),
+                _MemLabel(palette: p, label: 'Available', value: mem.availableMiB, total: mem.totalMiB),
+                _MemLabel(palette: p, label: 'Cached', value: mem.cachedMiB ?? 0, total: mem.totalMiB),
+                _MemLabel(palette: p, label: 'Buffers', value: mem.buffersMiB ?? 0, total: mem.totalMiB),
+                if (mem.swapTotalMiB != null && mem.swapTotalMiB! > 0)
+                  _MemLabel(
+                    palette: p,
+                    label: 'Swap',
+                    value: mem.swapUsedMiB ?? 0,
+                    total: mem.swapTotalMiB!,
+                  ),
               ],
             ),
-          ),
-      ],
-    ),
-  );
+    );
+  }
 }
 
-Widget _procBox(ResmgrPalette p, AppState state, Snapshot snap) {
-  final procs = [...snap.procs]..sort((a, b) => b.cpuPct.compareTo(a.cpuPct));
-  return BoxShell(
-    palette: p,
-    title: '进程 TOP',
-    icon: Icons.list_alt_rounded,
-    trailing: Text(
-      '${snap.procs.length}',
-      style: TextStyle(color: p.textDim, fontSize: 11, fontFamily: 'monospace'),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final pr in procs.take(8))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 5),
-            child: GestureDetector(
-              onTap: () {
-                state.selectPid(pr.pid);
-                state.setView(2);
-              },
-              child: Row(
-                // btop proc 盒式列：pid / program / cpu% / mem / user（等宽右对齐）
+class _MemLabel extends StatelessWidget {
+  const _MemLabel({
+    required this.palette,
+    required this.label,
+    required this.value,
+    required this.total,
+  });
+
+  final ResmgrPalette palette;
+  final String label;
+  final int value;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = total == 0 ? 0 : value / total * 100;
+    return SizedBox(
+      height: 16,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 90,
+            child: Text(
+              '$label:',
+              style: TextStyle(color: palette.textDim, fontSize: 11, fontFamily: 'monospace'),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              '${formatBytes(value * 1024 * 1024)}  ${pct.toStringAsFixed(0)}%',
+              style: TextStyle(color: palette.text, fontSize: 11, fontFamily: 'monospace'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// disks 盒：容量条行。
+class _DisksBox extends StatelessWidget {
+  const _DisksBox({required this.palette, required this.state, required this.snap});
+
+  final ResmgrPalette palette;
+  final AppState state;
+  final Snapshot snap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return BoxShell(
+      palette: p,
+      title: 'disks',
+      icon: Icons.album_rounded,
+      trailing: _DimChip(
+        palette: p,
+        text: snap.disks.isEmpty
+            ? ''
+            : formatBytes(
+                    snap.disks.fold<int>(0, (a, d) => a + (d.sizeBytes ?? 0)),
+                  ),
+      ),
+      onTap: () => state.setView(1),
+      child: snap.disks.isEmpty
+          ? const Center(child: Text('未检测到磁盘', style: TextStyle(fontFamily: 'monospace')))
+          : SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(
-                    width: 52,
-                    child: Text(
-                      '${pr.pid}',
-                      style: TextStyle(color: p.textDim, fontSize: 10.5, fontFamily: 'monospace'),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      pr.name,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 52,
-                    child: Text(
-                      formatPct(pr.cpuPct),
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                        color: p.usageColor(pr.cpuPct),
-                        fontSize: 10.5,
-                        fontFamily: 'monospace',
+                  for (final d in snap.disks)
+                    SizedBox(
+                      height: 26,
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 170,
+                            child: Text(
+                              d.name,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: p.text, fontSize: 11, fontFamily: 'monospace'),
+                            ),
+                          ),
+                          Expanded(
+                            child: BlockBar(
+                              fraction: d.usedPct / 100,
+                              color: p.accent,
+                              blocks: 22,
+                              height: 8,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 70,
+                            child: Text(
+                              '${d.usedPct.toStringAsFixed(0)}%',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(color: p.text, fontSize: 10.5, fontFamily: 'monospace'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 150,
+                            child: Text(
+                              '${formatBytes(d.sizeBytes! - (d.freeBytes ?? 0))}/${formatBytes(d.sizeBytes ?? 0)}',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(color: p.textDim, fontSize: 10.5, fontFamily: 'monospace'),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 64,
-                    child: Text(
-                      formatBytes(pr.rssBytes),
-                      textAlign: TextAlign.right,
-                      style: TextStyle(color: p.textDim, fontSize: 10.5, fontFamily: 'monospace'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 90,
-                    child: Text(
-                      pr.user ?? '-',
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.right,
-                      style: TextStyle(color: p.textDim, fontSize: 10.5),
-                    ),
-                  ),
                 ],
               ),
             ),
+    );
+  }
+}
+
+/// net 盒：每接口像素堆叠图（下/上）+ 累计面板。
+class _NetBox extends StatelessWidget {
+  const _NetBox({required this.palette, required this.state, required this.snap});
+
+  final ResmgrPalette palette;
+  final AppState state;
+  final Snapshot snap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return BoxShell(
+      palette: p,
+      title: 'net',
+      icon: Icons.network_wifi_rounded,
+      onTap: () => state.setView(1),
+      child: snap.nets.isEmpty
+          ? const Center(child: Text('未检测到网络接口', style: TextStyle(fontFamily: 'monospace')))
+          : SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final n in snap.nets)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 150,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  n.iface,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: p.text, fontSize: 11, fontFamily: 'monospace'),
+                                ),
+                                Text(
+                                  '↓ ${formatBps(n.downBps)}',
+                                  style: TextStyle(color: p.series[0], fontSize: 10.5, fontFamily: 'monospace'),
+                                ),
+                                Text(
+                                  '↑ ${formatBps(n.upBps)}',
+                                  style: TextStyle(color: p.series[4], fontSize: 10.5, fontFamily: 'monospace'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SizedBox(
+                              height: 56,
+                              child: PixelStacked(
+                                layers: [
+                                  (values: state.history.get('net.${n.iface}.d'), color: p.series[0]),
+                                  (values: state.history.get('net.${n.iface}.u'), color: p.series[4]),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 150,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  'download',
+                                  style: TextStyle(color: p.textDim, fontSize: 10, fontFamily: 'monospace'),
+                                ),
+                                Text(
+                                  'Total: ${formatBytes(n.totalDownBytes)}',
+                                  style: TextStyle(color: p.text, fontSize: 10, fontFamily: 'monospace'),
+                                ),
+                                Text(
+                                  'upload',
+                                  style: TextStyle(color: p.textDim, fontSize: 10, fontFamily: 'monospace'),
+                                ),
+                                Text(
+                                  'Total: ${formatBytes(n.totalUpBytes)}',
+                                  style: TextStyle(color: p.text, fontSize: 10, fontFamily: 'monospace'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+/// io 盒：每盘读/写像素图。
+class _IoBox extends StatelessWidget {
+  const _IoBox({required this.palette, required this.state, required this.snap});
+
+  final ResmgrPalette palette;
+  final AppState state;
+  final Snapshot snap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return BoxShell(
+      palette: p,
+      title: 'io',
+      icon: Icons.swap_vert_rounded,
+      child: snap.disks.isEmpty
+          ? const Center(child: Text('-', style: TextStyle(fontFamily: 'monospace')))
+          : SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final d in snap.disks)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            d.name.length > 24 ? d.name.substring(0, 24) : d.name,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.textDim, fontSize: 10, fontFamily: 'monospace'),
+                          ),
+                          SizedBox(
+                            height: 30,
+                            child: PixelGraph(
+                              data: state.history.get('disk.${d.id}.r'),
+                              color: p.series[2],
+                            ),
+                          ),
+                          SizedBox(
+                            height: 30,
+                            child: PixelGraph(
+                              data: state.history.get('disk.${d.id}.w'),
+                              color: p.series[6],
+                            ),
+                          ),
+                          Text(
+                            '▲${formatBps(d.readBps)} ▼${formatBps(d.writeBps)}',
+                            style: TextStyle(color: p.textDim, fontSize: 9.5, fontFamily: 'monospace'),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+/// proc 盒：btop 式全量进程表（表头可点排序，行点击跳进程页）。
+class _ProcBox extends StatefulWidget {
+  const _ProcBox({required this.palette, required this.state, required this.snap});
+
+  final ResmgrPalette palette;
+  final AppState state;
+  final Snapshot snap;
+
+  @override
+  State<_ProcBox> createState() => _ProcBoxState();
+}
+
+class _ProcBoxState extends State<_ProcBox> {
+  bool _reverse = false;
+  int _sortCol = 0; // 0 cpu / 1 mem / 2 pid
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final snap = widget.snap;
+    var procs = [...snap.procs];
+    procs.sort((a, b) {
+      final c = switch (_sortCol) {
+        0 => a.cpuPct.compareTo(b.cpuPct),
+        1 => (a.memPct ?? 0).compareTo(b.memPct ?? 0),
+        _ => a.pid.compareTo(b.pid),
+      };
+      return _reverse ? -c : c;
+    });
+    final shown = procs.take(40).toList();
+
+    return BoxShell(
+      palette: p,
+      title: 'proc',
+      icon: Icons.list_alt_rounded,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _MiniToggle(
+            palette: p,
+            label: widget.state.paused ? 'paused' : 'pause',
+            active: widget.state.paused,
+            onTap: widget.state.togglePaused,
           ),
-      ],
-    ),
-  );
+          const SizedBox(width: 4),
+          _MiniToggle(
+            palette: p,
+            label: 'reverse',
+            active: _reverse,
+            onTap: () => setState(() => _reverse = !_reverse),
+          ),
+          const SizedBox(width: 4),
+          _MiniToggle(
+            palette: p,
+            label: 'sort:${switch (_sortCol) { 0 => 'cpu', 1 => 'mem', _ => 'pid' }}',
+            active: false,
+            onTap: () => setState(() => _sortCol = (_sortCol + 1) % 3),
+          ),
+          const SizedBox(width: 10),
+          _DimChip(palette: p, text: '${shown.length}/${procs.length}'),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 表头
+          SizedBox(
+            height: 16,
+            child: Row(
+              children: [
+                _h('Pid', 50),
+                _h('Program', 0, flex: 3),
+                _h('Threads', 52),
+                _h('User', 0, flex: 2),
+                _h('Mem%', 56),
+                _h('Cpu%', 56),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          SizedBox(
+            height: 652,
+            child: ListView.builder(
+              padding: EdgeInsets.zero,
+              itemCount: shown.length,
+              itemBuilder: (context, i) {
+                final pr = shown[i];
+                return GestureDetector(
+                  onTap: () {
+                    widget.state.selectPid(pr.pid);
+                    widget.state.setView(2);
+                  },
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: SizedBox(
+                      height: 17,
+                      child: Row(
+                        children: [
+                          _cell('${pr.pid}', 50, p.textDim),
+                          _cell(pr.name, 0, p.text, flex: 3),
+                          _cell('${pr.threads ?? '-'}', 52, p.textDim),
+                          _cell(pr.user ?? '-', 0, p.textDim, flex: 2),
+                          _cell(
+                            pr.memPct == null ? '-' : pr.memPct!.toStringAsFixed(1),
+                            56,
+                            p.text,
+                          ),
+                          _cell(
+                            pr.cpuPct.toStringAsFixed(1),
+                            56,
+                            p.usageColor(pr.cpuPct),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _h(String text, double width, {int flex = 0}) {
+    final w = Text(
+      text,
+      style: TextStyle(color: widget.palette.textDim, fontSize: 10.5, fontFamily: 'monospace'),
+    );
+    return flex > 0
+        ? Expanded(flex: flex, child: w)
+        : SizedBox(width: width, child: w);
+  }
+
+  Widget _cell(String text, double width, Color color, {int flex = 0}) {
+    final w = Text(
+      text,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: color, fontSize: 10.5, fontFamily: 'monospace'),
+    );
+    return flex > 0
+        ? Expanded(flex: flex, child: w)
+        : SizedBox(width: width, child: w);
+  }
 }

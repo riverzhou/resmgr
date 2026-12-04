@@ -52,7 +52,8 @@ class _BoxShellState extends State<BoxShell> {
               end: Alignment.bottomRight,
               colors: [p.surface, p.surfaceAlt],
             ),
-            borderRadius: BorderRadius.circular(14),
+            // btop 方角盒
+            borderRadius: BorderRadius.zero,
             border: Border.all(
               color: _hover ? p.accent.withValues(alpha: 0.55) : p.border,
             ),
