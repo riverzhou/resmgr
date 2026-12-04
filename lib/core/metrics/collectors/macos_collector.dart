@@ -1,6 +1,7 @@
 import '../collector.dart';
 import '../models.dart';
 import '../../util/shell.dart';
+import 'macos_mach.dart';
 
 /// macOS 采集器 v1：sysctl / vm_stat / top / netstat / iostat / df / ps。
 /// 每核 CPU 占用与 GPU 占用在后续版本通过 mach FFI / SMC 补齐（当前优雅降级）。
@@ -16,6 +17,9 @@ class MacOSCollector implements ResourceCollector {
 
   Map<String, String>? _gpuInfoCache;
   Map<String, ({int size, String model})>? _diskInfoCache;
+
+  /// 每核占用（mach FFI）；不可用时为 null，UI 回退仅显示总占用。
+  final MachCpuSampler? _mach = MachCpuSampler.tryOpen();
 
   static Future<String?> _sysctl(String key) async {
     return const Shell().run('sysctl', ['-n', key]);
@@ -66,10 +70,11 @@ class MacOSCollector implements ResourceCollector {
     final idle = double.parse(m.group(3)!);
     final loadRaw = (await _sysctl('vm.loadavg')) ?? '';
     final nums = RegExp(r'([\d.]+)').allMatches(loadRaw).map((e) => double.parse(e.group(1)!)).toList();
+    final perCore = _mach?.sample();
     return CpuStat(
       usage: (100 - idle).clamp(0, 100),
-      cores: const [], // v1：macOS 每核占用待 mach FFI 补齐
-      logicalCores: 1,
+      cores: perCore == null ? const [] : [for (final u in perCore) CoreStat(usage: u)],
+      logicalCores: perCore?.length ?? 1,
       loadAvg: nums.take(3).toList(),
     );
   }

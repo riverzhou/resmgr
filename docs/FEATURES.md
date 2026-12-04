@@ -52,7 +52,7 @@
 
 | 能力 | Windows | Linux | macOS |
 | --- | --- | --- | --- |
-| 总/每核 CPU% | ✔ PDH | ✔ /proc/stat | ✔ top（每核后续 mach FFI 补） |
+| 总/每核 CPU% | ✔ PDH | ✔ /proc/stat | ✔ top 总 + mach FFI 每核（失败回退总占用） |
 | CPU 频率 | ✔ 计数器 | ✔ cpuinfo | ✔ top |
 | CPU 温度 | △ 尽力 | ✔ thermal_zone | △ 后续 SMC |
 | 内存/swap | ✔ | ✔ meminfo | ✔ vm_stat/sysctl |
