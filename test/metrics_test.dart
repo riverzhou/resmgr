@@ -37,6 +37,9 @@ class FakeCollector implements ResourceCollector {
   Future<List<ProcStat>> procs() async => const [];
 
   @override
+  Future<BatteryStat?> battery() async => null;
+
+  @override
   Future<bool> kill(int pid) async => true;
 }
 

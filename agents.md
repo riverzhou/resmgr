@@ -47,6 +47,8 @@ flutter build <windows|macos|linux>    # 构建发布版
 ## 待办 / 已知事项
 
 - [x] 创建 Flutter 项目骨架（`flutter create --platforms=windows,macos,linux .`）
-- [ ] 无头验证工具：`dart run tool/probe.dart`
-- [ ] 确定状态管理方案、依赖清单
-- [ ] 确定开源 License
+- [x] 无头验证工具：`dart run tool/probe.dart`
+- [x] 确定状态管理方案、依赖清单（ChangeNotifier + pubspec 零三方依赖，仅 flutter/material_ui）
+- [x] 确定开源 License（GPL-3.0，见 LICENSE）
+- [ ] macOS 每核 CPU 占用（mach host_processor_info FFI，需 Mac 实机验证）
+- [ ] macOS/Linux 构建验证（需对应平台工具链）

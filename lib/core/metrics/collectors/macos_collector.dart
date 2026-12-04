@@ -316,6 +316,34 @@ class MacOSCollector implements ResourceCollector {
   }
 
   @override
+  Future<BatteryStat?> battery() async {
+    final out = await _shell.lines('pmset', ['-g', 'batt']);
+    if (out.isEmpty) return null;
+    for (final line in out) {
+      final m = RegExp(r'(\d+)%;\s*([^;!]+)(?:;\s*([\d:]+)\s*(remaining|until full))?').firstMatch(line);
+      if (m == null) continue;
+      final status = m.group(2)!.trim();
+      final charging = status.contains('charging');
+      final hms = m.group(3);
+      double? hours;
+      if (hms != null) {
+        final parts = hms.split(':');
+        if (parts.length == 2) {
+          hours = (int.parse(parts[0]) + int.parse(parts[1]) / 60.0);
+        }
+      }
+      return BatteryStat(
+        percent: (int.parse(m.group(1)!) ).clamp(0, 100),
+        charging: charging,
+        status: status,
+        timeToEmptyHours: m.group(4) == 'remaining' ? hours : null,
+        timeToFullHours: m.group(4) == 'until full' ? hours : null,
+      );
+    }
+    return null;
+  }
+
+  @override
   Future<bool> kill(int pid) async {
     var r = await _shell.run('kill', ['-TERM', '$pid']);
     if (r != null) return true;

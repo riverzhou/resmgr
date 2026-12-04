@@ -19,6 +19,7 @@ Future<void> main() async {
     for (final g in await _show(() => c.gpus()) ?? const <dynamic>[]) {
       stdout.writeln('gpu  : $g');
     }
+    stdout.writeln('bat  : ${await _show(() => c.battery())}');
     final procs = await _show(() => c.procs()) ?? const [];
     stdout.writeln('procs: ${procs.length} 个');
     for (final p in (procs.toList()..sort((a, b) => b.cpuPct.compareTo(a.cpuPct))).take(8)) {

@@ -181,6 +181,32 @@ class ProcStat {
       'th=${threads ?? '?'} user=${user ?? '?'}';
 }
 
+class BatteryStat {
+  const BatteryStat({
+    required this.percent,
+    required this.charging,
+    this.status,
+    this.timeToEmptyHours,
+    this.timeToFullHours,
+  });
+
+  /// 0..100
+  final int percent;
+
+  /// 是否正在充电（含 "已充满/接通电源" 归一为 false 充电态由 status 区分）。
+  final bool charging;
+
+  /// 原始状态描述（如 Discharging / Charging / Full）。
+  final String? status;
+  final double? timeToEmptyHours;
+  final double? timeToFullHours;
+
+  @override
+  String toString() =>
+      'BAT $percent% ${charging ? '充电中' : '放电/接通'}${status == null ? '' : ' ($status)'}'
+      '${timeToEmptyHours == null ? '' : ' 余 ${timeToEmptyHours!.toStringAsFixed(1)}h'}';
+}
+
 class SystemInfo {
   const SystemInfo({
     required this.osName,
@@ -216,6 +242,7 @@ class Snapshot {
     this.nets = const [],
     this.gpus = const [],
     this.procs = const [],
+    this.battery,
   });
 
   final DateTime at;
@@ -226,4 +253,7 @@ class Snapshot {
   final List<NetStat> nets;
   final List<GpuStat> gpus;
   final List<ProcStat> procs;
+
+  /// 笔记本电池；台式机为 null。
+  final BatteryStat? battery;
 }

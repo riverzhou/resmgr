@@ -441,6 +441,34 @@ class LinuxCollector implements ResourceCollector {
   }
 
   @override
+  Future<BatteryStat?> battery() async {
+    try {
+      final ps = Directory('/sys/class/power_supply');
+      if (!ps.existsSync()) return null;
+      for (final e in ps.listSync()) {
+        final name = e.path.split('/').last;
+        if (!name.startsWith('BAT') && !name.startsWith('battery') && !name.startsWith('batt')) {
+          continue;
+        }
+        if (e is! Directory) continue;
+        final cap = (await _read('${e.path}/capacity'))?.trim();
+        if (cap == null) continue;
+        final status = (await _read('${e.path}/status'))?.trim() ?? '';
+        final te = int.tryParse((await _read('${e.path}/time_to_empty_now'))?.trim() ?? '');
+        final tf = int.tryParse((await _read('${e.path}/time_to_full_now'))?.trim() ?? '');
+        return BatteryStat(
+          percent: (int.tryParse(cap) ?? 0).clamp(0, 100),
+          charging: status == 'Charging',
+          status: status.isEmpty ? null : status,
+          timeToEmptyHours: te != null && te > 0 ? te / 3600000000.0 : null,
+          timeToFullHours: tf != null && tf > 0 ? tf / 3600000000.0 : null,
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  @override
   Future<bool> kill(int pid) async {
     var r = await _shell.run('kill', ['-TERM', '$pid']);
     if (r != null) return true;

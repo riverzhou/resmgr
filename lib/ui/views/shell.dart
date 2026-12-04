@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/metrics/models.dart';
 import '../state/app_state.dart';
 import '../theme/palette.dart';
 import '../util/format.dart';
@@ -56,6 +57,7 @@ class _ResmgrShellState extends State<ResmgrShell> {
                 ? 'connecting…'
                 : '${info.hostname} · ${info.cpuName}',
             uptime: info?.bootTime == null ? null : _now.difference(info!.bootTime!),
+            battery: snap?.battery,
           ),
           _TabBar(palette: palette, state: state),
           Expanded(
@@ -84,6 +86,7 @@ class _TopBar extends StatelessWidget {
     required this.now,
     required this.infoLine,
     required this.uptime,
+    this.battery,
   });
 
   final ResmgrPalette palette;
@@ -91,6 +94,7 @@ class _TopBar extends StatelessWidget {
   final DateTime now;
   final String infoLine;
   final Duration? uptime;
+  final BatteryStat? battery;
 
   @override
   Widget build(BuildContext context) {
@@ -126,6 +130,7 @@ class _TopBar extends StatelessWidget {
                 style: TextStyle(color: palette.textDim, fontSize: 12),
               ),
             ),
+            if (battery != null) _BatteryChip(palette: palette, battery: battery!),
             if (uptime != null)
               Padding(
                 padding: const EdgeInsets.only(right: 10),
@@ -172,6 +177,52 @@ class _TopBar extends StatelessWidget {
                     ),
                   ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏电池芯片（笔记本才有）。
+class _BatteryChip extends StatelessWidget {
+  const _BatteryChip({required this.palette, required this.battery});
+
+  final ResmgrPalette palette;
+  final BatteryStat battery;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = battery.percent;
+    final color = battery.charging
+        ? const Color(0xFF2ECC8F)
+        : p <= 20
+            ? const Color(0xFFFF5C5C)
+            : p <= 40
+                ? const Color(0xFFFFC53D)
+                : palette.textDim;
+    final icon = battery.charging
+        ? Icons.battery_charging_full_rounded
+        : p >= 75
+            ? Icons.battery_full_rounded
+            : p >= 40
+                ? Icons.battery_std_rounded
+                : Icons.battery_alert_rounded;
+    final hint = '${battery.status ?? ''} '
+        '${battery.timeToEmptyHours == null ? '' : ' · 余 ${battery.timeToEmptyHours!.toStringAsFixed(1)}h'}'
+        '${battery.timeToFullHours == null ? '' : ' · 充满 ${battery.timeToFullHours!.toStringAsFixed(1)}h'}';
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: Tooltip(
+        message: hint.trim().isEmpty ? '$p%' : hint.trim(),
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 4),
+            Text(
+              '$p%',
+              style: TextStyle(color: color, fontSize: 12, fontFamily: 'monospace'),
             ),
           ],
         ),

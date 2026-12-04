@@ -43,6 +43,7 @@ class MetricsService {
   List<NetStat> _nets = const [];
   List<GpuStat> _gpus = const [];
   List<ProcStat> _procs = const [];
+  BatteryStat? _battery;
 
   Snapshot? get latest {
     final info = _info;
@@ -56,6 +57,7 @@ class MetricsService {
       nets: _nets,
       gpus: _gpus,
       procs: _procs,
+      battery: _battery,
     );
   }
 
@@ -106,6 +108,8 @@ class MetricsService {
       _disks = await _safe(collector.disks) ?? _disks;
       _nets = await _safe(collector.nets) ?? _nets;
       _gpus = await _safe(collector.gpus) ?? _gpus;
+      final b = await _safe(collector.battery);
+      if (b != null) _battery = b;
       _emit();
     } finally {
       _busyFast = false;
@@ -136,6 +140,7 @@ class MetricsService {
       nets: _nets,
       gpus: _gpus,
       procs: _procs,
+      battery: _battery,
     ));
   }
 

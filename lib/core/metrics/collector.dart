@@ -21,6 +21,9 @@ abstract interface class ResourceCollector {
   Future<List<GpuStat>> gpus();
   Future<List<ProcStat>> procs();
 
+  /// 电池信息；无电池（台式机）返回 null。
+  Future<BatteryStat?> battery();
+
   /// 结束进程（先温和请求，失败再强杀）。返回是否成功发出终止。
   Future<bool> kill(int pid);
 }

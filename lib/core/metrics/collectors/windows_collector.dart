@@ -432,6 +432,39 @@ $out|ConvertTo-Json -Compress -Depth 3
   }
 
   @override
+  Future<BatteryStat?> battery() async {
+    final data = await _ps(r'''
+$b=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1;
+if($null -eq $b){ '' } else { @{p=$b.EstimatedChargeRemaining;s=$b.BatteryStatus;t=$b.EstimatedRunTime}|ConvertTo-Json -Compress }
+''');
+    final m = _asMap(data);
+    if (m == null) return null;
+    final p = _i(m['p']);
+    final s = _i(m['s']);
+    final t = _i(m['t']);
+    // Win32_Battery.BatteryStatus: 1放电 2接通 3充满 4低 5危急 6-8充电 10部分 11充电未知
+    const statusNames = {
+      1: 'Discharging',
+      2: 'AC power',
+      3: 'Full',
+      4: 'Low',
+      5: 'Critical',
+      6: 'Charging',
+      7: 'Charging',
+      8: 'Charging',
+      10: 'Partially charged',
+      11: 'Charging',
+    };
+    final charging = s == 6 || s == 7 || s == 8 || s == 11;
+    return BatteryStat(
+      percent: p.clamp(0, 100),
+      charging: charging,
+      status: statusNames[s],
+      timeToEmptyHours: !charging && t > 0 ? t / 60.0 : null,
+    );
+  }
+
+  @override
   Future<bool> kill(int pid) async {
     var r = await _shell.run('taskkill', ['/PID', '$pid']);
     if (r != null) return true;

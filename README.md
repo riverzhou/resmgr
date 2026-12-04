@@ -42,4 +42,4 @@ dart run tool/probe.dart # 无头验证当前平台采集器
 
 ## 许可
 
-TODO: 确定并补充 License。
+本项目采用 [GPL-3.0](LICENSE) 许可证发布。
