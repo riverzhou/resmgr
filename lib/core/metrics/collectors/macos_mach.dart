@@ -105,12 +105,12 @@ class MachCpuSampler {
     } finally {
       if (info != nullptr) {
         try {
-          _dealloc(host, info, words * 4);
+          _dealloc(host, info.cast<Void>(), words * 4);
         } catch (_) {}
       }
-      _free(procCount);
-      _free(infoWords);
-      _free(ptrPtr);
+      _free(procCount.cast<Void>());
+      _free(infoWords.cast<Void>());
+      _free(ptrPtr.cast<Void>());
     }
   }
 }
