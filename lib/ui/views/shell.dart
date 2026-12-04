@@ -346,6 +346,33 @@ class _StatusBar extends StatelessWidget {
               style: TextStyle(color: palette.textDim, fontSize: 11, fontFamily: 'monospace'),
             ),
             const Spacer(),
+            if (state.service.lastErrors.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Tooltip(
+                  message: state.service.lastErrors.entries
+                      .map((e) => '${e.key}: ${e.value}')
+                      .join('\n'),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 14,
+                        color: const Color(0xFFFFC53D),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${state.service.lastErrors.length} 源降级',
+                        style: const TextStyle(
+                          color: Color(0xFFFFC53D),
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             Text(
               state.paused ? '已暂停' : '运行中',
               style: TextStyle(
