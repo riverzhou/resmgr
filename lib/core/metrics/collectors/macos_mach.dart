@@ -9,11 +9,11 @@ import 'dart:ffi';
 class MachCpuSampler {
   MachCpuSampler._(this._hostSelf, this._procInfo, this._dealloc, this._malloc, this._free);
 
-  final _HostSelf _hostSelf;
-  final _HostProcInfo _procInfo;
-  final _VmDealloc _dealloc;
-  final _Malloc _malloc;
-  final _Free _free;
+  final int Function() _hostSelf;
+  final int Function(int, int, Pointer<Uint32>, Pointer<Pointer<Uint32>>, Pointer<Uint32>) _procInfo;
+  final int Function(int, Pointer<Void>, int) _dealloc;
+  final Pointer<Void> Function(int) _malloc;
+  final void Function(Pointer<Void>) _free;
 
   List<int>? _prev;
 
@@ -28,12 +28,13 @@ class MachCpuSampler {
       }
       if (lib == null) return null;
       return MachCpuSampler._(
-        lib.lookupFunction<_HostSelf, int Function()>('mach_host_self'),
-        lib.lookupFunction<_HostProcInfo, int Function(int, int, Pointer<Uint32>, Pointer<Pointer<Uint32>>, Pointer<Uint32>)>(
-            'host_processor_info'),
-        lib.lookupFunction<_VmDealloc, int Function(int, Pointer<Void>, int)>('vm_deallocate'),
-        lib.lookupFunction<_Malloc, Pointer<Void> Function(int)>('malloc'),
-        lib.lookupFunction<_Free, void Function(Pointer<Void>)>('free'),
+        lib.lookupFunction<Uint64 Function(), int Function()>('mach_host_self'),
+        lib.lookupFunction<
+            Int32 Function(Uint64, Uint32, Pointer<Uint32>, Pointer<Pointer<Uint32>>, Pointer<Uint32>),
+            int Function(int, int, Pointer<Uint32>, Pointer<Pointer<Uint32>>, Pointer<Uint32>)>('host_processor_info'),
+        lib.lookupFunction<Int32 Function(Uint64, Pointer<Void>, Uint64), int Function(int, Pointer<Void>, int)>('vm_deallocate'),
+        lib.lookupFunction<Pointer<Void> Function(Uint64), Pointer<Void> Function(int)>('malloc'),
+        lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>('free'),
       );
     } catch (_) {
       return null;
@@ -46,7 +47,8 @@ class MachCpuSampler {
     final procCount = _malloc(4).cast<Uint32>();
     final infoWords = _malloc(4).cast<Uint32>();
     final ptrPtr = _malloc(8).cast<Pointer<Uint32>>();
-    Pointer<Uint32>? info;
+    Pointer<Uint32>? arr;
+    var words = 0;
     try {
       procCount.value = 0;
       infoWords.value = 0;
@@ -54,13 +56,13 @@ class MachCpuSampler {
       final ret = _procInfo(host, 2 /* PROCESSOR_CPU_LOAD_INFO */, procCount, ptrPtr, infoWords);
       if (ret != 0) return null;
       final n = procCount.value;
-      final words = infoWords.value;
-      info = ptrPtr.value;
-      if (n == 0 || n > 512 || words <= 0 || info == nullptr) return null;
+      words = infoWords.value;
+      arr = ptrPtr.value;
+      if (n == 0 || n > 512 || words <= 0 || arr == nullptr) return null;
       final stride = words ~/ n;
       if (stride != 4 && stride != 5) return null;
 
-      final base = info.cast<Uint32>();
+      final base = arr.cast<Uint32>();
       final offset = stride == 5 ? 1 : 0;
       final ticks = <List<int>>[
         for (var i = 0; i < n; i++)
@@ -78,19 +80,14 @@ class MachCpuSampler {
 
       final result = <double>[];
       for (var i = 0; i < n; i++) {
-        var sane = true;
         var total = 0;
         var ptotal = 0;
         for (var k = 0; k < 4; k++) {
           final d = ticks[i][k] - prev[i * 4 + k];
-          if (d < 0 || d > (1 << 31)) {
-            sane = false;
-            break;
-          }
+          if (d < 0 || d > (1 << 31)) return null;
           total += ticks[i][k];
           ptotal += prev[i * 4 + k];
         }
-        if (!sane) return null;
         final dt = total - ptotal;
         if (dt <= 0) {
           result.add(0);
@@ -103,9 +100,9 @@ class MachCpuSampler {
     } catch (_) {
       return null;
     } finally {
-      if (info != nullptr) {
+      if (arr != nullptr) {
         try {
-          _dealloc(host, info.cast<Void>(), words * 4);
+          _dealloc(host, arr!.cast<Void>(), words * 4);
         } catch (_) {}
       }
       _free(procCount.cast<Void>());
@@ -114,15 +111,3 @@ class MachCpuSampler {
     }
   }
 }
-
-typedef _HostSelf = Uint64 Function();
-typedef _HostProcInfo = Int32 Function(
-  Uint64 host,
-  Uint32 flavor,
-  Pointer<Uint32> count,
-  Pointer<Pointer<Uint32>> info,
-  Pointer<Uint32> countOut,
-);
-typedef _VmDealloc = Int32 Function(Uint64 host, Pointer<Void> addr, int size);
-typedef _Malloc = Pointer<Void> Function(int size);
-typedef _Free = void Function(Pointer<Void> addr);
