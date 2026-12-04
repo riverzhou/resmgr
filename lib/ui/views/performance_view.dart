@@ -172,7 +172,12 @@ Widget _cpuPane(ResmgrPalette p, AppState state, Snapshot snap) {
       ),
       SizedBox(
         height: 200,
-        child: SeriesGraph(data: state.history.get('cpu.total'), color: p.series[0], max: 100),
+        child: ReadoutGraph(
+          data: state.history.get('cpu.total'),
+          color: p.series[0],
+          max: 100,
+          formatter: (v) => '${v.toStringAsFixed(1)}%',
+        ),
       ),
       const SizedBox(height: 12),
       _ChipRow(palette: p, items: [
@@ -247,7 +252,12 @@ Widget _memPane(ResmgrPalette p, AppState state, Snapshot snap) {
       const SizedBox(height: 12),
       SizedBox(
         height: 160,
-        child: SeriesGraph(data: state.history.get('mem.used.pct'), color: p.series[4], max: 100),
+        child: ReadoutGraph(
+          data: state.history.get('mem.used.pct'),
+          color: p.series[4],
+          max: 100,
+          formatter: (v) => '${v.toStringAsFixed(1)}%',
+        ),
       ),
       const SizedBox(height: 12),
       _ChipRow(palette: p, items: [
@@ -393,10 +403,11 @@ Widget _gpuPane(ResmgrPalette p, AppState state, Snapshot snap) {
         ),
         SizedBox(
           height: 120,
-          child: SeriesGraph(
+          child: ReadoutGraph(
             data: state.history.get('gpu.${g.name.replaceAll(RegExp(r'\W+'), '')}.usage'),
             color: p.series[3],
             max: 100,
+            formatter: (v) => '${v.toStringAsFixed(1)}%',
           ),
         ),
         const SizedBox(height: 10),

@@ -6,7 +6,10 @@
 
 - **resmgr**：基于 Flutter 的跨平台资源管理器（文件管理器），目标平台为 Windows、macOS、Linux 桌面端。
 - 仓库地址：`http://gitlab.riverzhou.cn/river/resmgr.git`
-- 当前状态：M1 采集层完成（三平台 collector，Windows 实机验证通过）；UI 待建（见 docs/ARCHITECTURE.md 里程碑）。
+- 当前状态：M1–M6 完成（采集层 + 四页 UI + 持久化），M7 验证打磨中；Windows 实机构建运行通过，
+  macOS/Linux 待对应工具链验证（见 docs/ARCHITECTURE.md 里程碑）。
+- UI 约定：所有交互鼠标优先（点击/悬停/右键），不依赖键盘快捷键；配色一律取自
+  `ResmgrPalette`，图形一律自绘（`lib/ui/widgets/`）。
 
 ## 技术栈
 

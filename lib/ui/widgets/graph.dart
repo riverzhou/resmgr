@@ -92,7 +92,9 @@ class _GraphPainter extends CustomPainter {
   /// 取尾部不超过像素宽度的采样窗口。
   List<double> _view(Size size) {
     final n = data.length;
-    final take = n.clamp(1, size.width.toInt().clamp(1, n));
+    if (n == 0) return const [];
+    final w = size.width.toInt();
+    final take = w <= 1 ? n : (w < n ? w : n);
     return data.sublist(n - take);
   }
 
@@ -117,7 +119,8 @@ class _GraphPainter extends CustomPainter {
     _paintSeries(canvas, size, view, color, m, primary: true);
     final s = second;
     if (s != null && s.isNotEmpty) {
-      _paintSeries(canvas, size, s.sublist(s.length - view.length.clamp(1, s.length)), secondColor, _resolveMax(s), primary: false);
+      final sv = s.length < view.length ? s : s.sublist(s.length - view.length);
+      _paintSeries(canvas, size, sv, secondColor, _resolveMax(sv), primary: false);
     }
     _paintHover(canvas, size, view, m);
   }
@@ -203,7 +206,7 @@ class _GraphPainter extends CustomPainter {
   void _paintHover(Canvas canvas, Size size, List<double> view, double m) {
     final i = hoverIndex;
     final n = data.length;
-    if (i == null || n == 0) return;
+    if (i == null || n == 0 || view.isEmpty) return;
     final idx = i - (n - view.length);
     if (idx < 0 || idx >= view.length) return;
     final take = view.length;
@@ -234,6 +237,76 @@ class _GraphPainter extends CustomPainter {
       old.color != color ||
       old.max != max ||
       old.hoverIndex != hoverIndex;
+}
+
+/// 带悬停读数的大图：十字线 + 右上角数值读出（悬停时显示该点，否则显示最新值）。
+class ReadoutGraph extends StatefulWidget {
+  const ReadoutGraph({
+    super.key,
+    required this.data,
+    required this.color,
+    this.second,
+    this.secondColor,
+    this.max,
+    this.formatter,
+  });
+
+  final List<double> data;
+  final Color color;
+  final List<double>? second;
+  final Color? secondColor;
+  final double? max;
+  final String Function(double value)? formatter;
+
+  @override
+  State<ReadoutGraph> createState() => _ReadoutGraphState();
+}
+
+class _ReadoutGraphState extends State<ReadoutGraph> {
+  int? _hover;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = widget.data.length;
+    final idx = _hover != null && _hover! < n ? _hover : null;
+    final value = idx != null ? widget.data[idx] : (n == 0 ? null : widget.data.last);
+    final fmt = widget.formatter ?? ((v) => v.toStringAsFixed(1));
+    return Stack(
+      children: [
+        SeriesGraph(
+          data: widget.data,
+          second: widget.second,
+          secondColor: widget.secondColor,
+          color: widget.color,
+          max: widget.max,
+          hoverIndex: idx,
+          onHover: (i) {
+            if (i != _hover) setState(() => _hover = i);
+          },
+        ),
+        if (value != null)
+          Positioned(
+            top: 2,
+            right: 4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                idx == null ? fmt(value) : '${fmt(value)}  @#${n - 1 - idx}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10.5,
+                  fontFamily: 'monospace',
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 /// btop 风格的每核竖条网格（悬停显示核号/占用/频率）。

@@ -1,60 +1,44 @@
 # resmgr
 
-跨平台资源管理器（File Manager / Resource Manager），基于 [Flutter](https://flutter.dev) 开发，支持 **Windows**、**macOS** 和 **Linux** 三端。
+跨平台资源 / 任务管理器，基于 [Flutter](https://flutter.dev) **纯 Dart** 实现（无原生平台通道代码），
+支持 **Windows / macOS / Linux** 桌面三端。功能对标 [btop](https://github.com/aristocratos/btop) 全集，
+并吸收 Windows 任务管理器与 macOS 活动监视器的优点；交互**鼠标优先**。
 
-## 功能特性
+参考截图：[docs/reference/btop.jpg](docs/reference/btop.jpg)
 
-> TODO: 补充具体功能列表
+## 特性
 
-- [ ] 文件浏览与导航
-- [ ] 文件操作（复制 / 移动 / 重命名 / 删除）
-- [ ] 待补充…
+- **总览页**：btop 式盒网格 —— CPU（总曲线 + 每核竖条 + 频率/温度/Load）、GPU（占用 + 显存 +
+  每引擎 3D/Copy/Video 曲线，任务管理器优点）、内存（分段堆叠条 + swap）、磁盘（每盘读写双曲线 +
+  容量）、网络（每接口上下行双曲线 + 累计）、进程 TOP。
+- **性能页**：左导航 + 分资源大图，悬停十字线读数；每核独立小图；GPU 引擎小图。
+- **进程页**：表头点击排序、搜索过滤、进程树（折叠/展开）、右键菜单（结束进程/复制 PID/详情）、
+  单元格占用条、用户/线程/命令行列。
+- **设置页**：6 套配色方案、采样/进程刷新频率、树视图偏好；配置纯 dart:io JSON 持久化。
+- **采集**：仅用 `dart:io` —— Linux 读 /proc /sys；macOS 用 sysctl/top/iostat/netstat；
+  Windows 用 PowerShell PDH 计数器 / CIM / tasklist，NVIDIA 环境 nvidia-smi 兜底；
+  平台不支持的指标优雅隐藏。
 
 ## 环境要求
 
-- [Flutter SDK](https://docs.flutter.dev/get-started/install)（stable 渠道，3.x）
-- 各平台工具链：
-  - **Windows**：Visual Studio 2022（含 C++ 桌面工作负载）
-  - **macOS**：Xcode
-  - **Linux**：`clang`、`cmake`、`ninja-build`、`libgtk-3-dev` 等（见 [Flutter Linux 桌面文档](https://docs.flutter.dev/desktop/linux)）
-
-安装 Flutter 后运行环境检查：
+- [Flutter SDK](https://docs.flutter.dev/get-started/install) 3.x stable（Dart 3.x）
+- Windows：Visual Studio 2022（C++ 桌面工作负载）；macOS：Xcode；
+  Linux：`clang cmake ninja-build libgtk-3-dev`（见 [Flutter Linux 桌面](https://docs.flutter.dev/desktop/linux)）
 
 ```sh
 flutter doctor
-```
-
-## 快速开始
-
-```sh
-# 获取依赖
 flutter pub get
-
-# 运行（指定平台）
-flutter run -d windows
-flutter run -d macos
-flutter run -d linux
+flutter run -d windows   # 或 macos / linux
+flutter test             # 单测 + 视图冒烟测试
+flutter analyze          # 静态检查（零告警要求）
+dart run tool/probe.dart # 无头验证当前平台采集器
 ```
 
-## 构建发布版本
+## 文档
 
-```sh
-flutter build windows   # 产物位于 build/windows/x64/runner/Release/
-flutter build macos     # 产物位于 build/macos/Build/Products/Release/
-flutter build linux     # 产物位于 build/linux/x64/release/bundle/
-```
-
-## 常用命令
-
-| 命令 | 说明 |
-| --- | --- |
-| `flutter analyze` | 静态分析 |
-| `flutter test` | 运行测试 |
-| `dart format .` | 代码格式化 |
-
-## 项目结构
-
-> TODO: 项目骨架搭建后补充目录说明
+- [docs/FEATURES.md](docs/FEATURES.md)：btop 功能全集对照表 + 平台能力矩阵
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：分层架构与里程碑
+- [agents.md](agents.md)：AI 代理工作约定
 
 ## 许可
 
