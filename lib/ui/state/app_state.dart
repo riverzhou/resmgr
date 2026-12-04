@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/metrics/metrics_service.dart';
 import '../../core/metrics/models.dart';
+import '../../core/settings.dart';
 
 /// 历史环形缓冲：key -> 最近 [cap] 个采样。
 class HistoryStore {
@@ -100,18 +101,49 @@ class AppState extends ChangeNotifier {
   void setTickMs(double v) {
     tickMs = v;
     service.tick = Duration(milliseconds: v.round());
+    _persist();
     notifyListeners();
   }
 
   void setProcTickMs(double v) {
     procTickMs = v;
     service.procTick = Duration(milliseconds: v.round());
+    _persist();
     notifyListeners();
   }
 
   void setPaletteIndex(int i) {
     paletteIndex = i;
+    _persist();
     notifyListeners();
+  }
+
+  /// 应用启动时读取的持久化设置。
+  void applyLoaded(Map<String, dynamic> m) {
+    final pi = m['paletteIndex'];
+    if (pi is int && pi >= 0 && pi < 6) paletteIndex = pi;
+    final t = m['tickMs'];
+    if (t is num && t > 0) {
+      tickMs = t.toDouble();
+      service.tick = Duration(milliseconds: t.toInt());
+    }
+    final pt = m['procTickMs'];
+    if (pt is num && pt > 0) {
+      procTickMs = pt.toDouble();
+      service.procTick = Duration(milliseconds: pt.toInt());
+    }
+    final tm = m['treeMode'];
+    if (tm is bool) treeMode = tm;
+    notifyListeners();
+  }
+
+  void _persist() {
+    SettingsStore.save({
+      'paletteIndex': paletteIndex,
+      'tickMs': tickMs,
+      'procTickMs': procTickMs,
+      'treeMode': treeMode,
+    });
   }
 
   void setView(int i) {
@@ -141,6 +173,7 @@ class AppState extends ChangeNotifier {
 
   void toggleTree() {
     treeMode = !treeMode;
+    _persist();
     notifyListeners();
   }
 

@@ -8,6 +8,7 @@ import '../util/format.dart';
 import 'overview_view.dart';
 import 'performance_view.dart';
 import 'processes_view.dart';
+import 'settings_view.dart';
 
 /// 应用外壳：顶栏（时钟/暂停/主题）、页签导航、内容区、底部状态栏。
 class ResmgrShell extends StatefulWidget {
@@ -64,7 +65,7 @@ class _ResmgrShellState extends State<ResmgrShell> {
               child: switch (state.viewIndex) {
                 1 => PerformanceView(key: const ValueKey(1), state: state),
                 2 => ProcessesView(key: const ValueKey(2), state: state),
-                3 => const _Placeholder(key: ValueKey(3), label: '设置视图（M6）'),
+                3 => SettingsView(key: const ValueKey(3), state: state),
                 _ => OverviewView(key: const ValueKey(0), state: state),
               },
             ),
@@ -291,15 +292,3 @@ class _StatusBar extends StatelessWidget {
   }
 }
 
-class _Placeholder extends StatelessWidget {
-  const _Placeholder({super.key, required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Text(label, style: TextStyle(color: ResmgrPalette.all[0].textDim)),
-    );
-  }
-}

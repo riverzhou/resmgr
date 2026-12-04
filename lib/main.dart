@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'core/metrics/metrics_service.dart';
+import 'core/settings.dart';
 import 'ui/state/app_state.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/theme/palette.dart';
@@ -26,6 +27,9 @@ class _ResmgrAppState extends State<ResmgrApp> {
   @override
   void initState() {
     super.initState();
+    SettingsStore.load().then((m) {
+      if (mounted) _state.applyLoaded(m);
+    });
     _service.start();
   }
 
