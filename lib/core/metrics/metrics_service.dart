@@ -109,18 +109,21 @@ class MetricsService {
     if (paused || _busyFast) return;
     _busyFast = true;
     try {
-      // 逐项推送：避免串行采集导致首屏长时间空白
-      _cpu = await _safe('cpu', collector.cpu) ?? _cpu;
-      _emit();
-      _mem = await _safe('mem', collector.mem) ?? _mem;
-      _emit();
-      _disks = await _safe('disks', collector.disks) ?? _disks;
-      _emit();
-      _nets = await _safe('nets', collector.nets) ?? _nets;
-      _emit();
-      _gpus = await _safe('gpus', collector.gpus) ?? _gpus;
-      _emit();
-      final b = await _safe('battery', collector.battery);
+      // 并行采集：首屏耗时 = 最慢单源，而非各源之和
+      final results = await Future.wait([
+        _safe('cpu', collector.cpu),
+        _safe('mem', collector.mem),
+        _safe('disks', collector.disks),
+        _safe('nets', collector.nets),
+        _safe('gpus', collector.gpus),
+        _safe('battery', collector.battery),
+      ]);
+      _cpu = results[0] as CpuStat? ?? _cpu;
+      _mem = results[1] as MemStat? ?? _mem;
+      _disks = results[2] as List<DiskStat>? ?? _disks;
+      _nets = results[3] as List<NetStat>? ?? _nets;
+      _gpus = results[4] as List<GpuStat>? ?? _gpus;
+      final b = results[5] as BatteryStat?;
       if (b != null) _battery = b;
       _emit();
     } finally {

@@ -96,6 +96,11 @@ class AppState extends ChangeNotifier {
     final mem = s.mem;
     if (mem != null) {
       history.push('mem.used.pct', mem.usedPct);
+      // 堆叠历史图（btop mem 盒式）：已用/缓冲/缓存/可用 分段
+      history.push('mem.used', mem.usedMiB.toDouble());
+      history.push('mem.buffers', (mem.buffersMiB ?? 0).toDouble());
+      history.push('mem.cached', (mem.cachedMiB ?? 0).toDouble());
+      history.push('mem.avail', mem.availableMiB.toDouble());
       if (mem.swapTotalMiB != null && mem.swapTotalMiB! > 0) {
         history.push('mem.swap.pct', mem.swapPct);
       }

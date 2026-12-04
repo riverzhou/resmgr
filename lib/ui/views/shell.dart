@@ -122,25 +122,6 @@ class _TopBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14),
         child: Row(
           children: [
-            Container(
-              width: 14,
-              height: 14,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [palette.accent, palette.accent2],
-                ),
-                borderRadius: BorderRadius.circular(4),
-                boxShadow: [
-                  BoxShadow(color: palette.accent.withValues(alpha: 0.5), blurRadius: 8),
-                ],
-              ),
-            ),
-            const SizedBox(width: 9),
-            const Text(
-              'resmgr',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, letterSpacing: 0.5),
-            ),
-            const SizedBox(width: 12),
             Expanded(
               child: Text(
                 infoLine,

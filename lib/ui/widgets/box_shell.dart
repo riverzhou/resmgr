@@ -93,6 +93,8 @@ class _BoxShellState extends State<BoxShell> {
                 ],
               ),
               const SizedBox(height: 8),
+              Container(height: 1, color: p.border),
+              const SizedBox(height: 8),
               if (widget.child != null) widget.child!,
             ],
           ),

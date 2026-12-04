@@ -364,6 +364,104 @@ class _ReadoutGraphState extends State<ReadoutGraph> {
   }
 }
 
+/// 堆叠历史图（btop mem 盒式）：多层色带按时间堆叠填充。
+///
+/// [layers] 自底向上；各层 [values] 长度应一致（不一致时按最短对齐）。
+class StackedHistoryGraph extends StatelessWidget {
+  const StackedHistoryGraph({
+    super.key,
+    required this.layers,
+    this.max,
+    this.grid = true,
+  });
+
+  final List<({List<double> values, Color color, String label})> layers;
+  final double? max;
+  final bool grid;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _StackedPainter(layers: layers, max: max, grid: grid),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _StackedPainter extends CustomPainter {
+  _StackedPainter({required this.layers, required this.max, required this.grid});
+
+  final List<({List<double> values, Color color, String label})> layers;
+  final double? max;
+  final bool grid;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (layers.isEmpty) return;
+    var n = layers.first.values.length;
+    for (final l in layers) {
+      if (l.values.length < n) n = l.values.length;
+    }
+    if (n == 0) return;
+    final take = n.clamp(1, size.width.toInt().clamp(1, n));
+    final step = take == 1 ? 0.0 : size.width / (take - 1);
+
+    // 各层累计上界
+    final cum = List<List<double>>.generate(
+      layers.length,
+      (_) => List<double>.filled(take, 0),
+    );
+    var maxTotal = 0.0;
+    for (var i = 0; i < take; i++) {
+      var running = 0.0;
+      for (var li = 0; li < layers.length; li++) {
+        final src = layers[li].values;
+        running += src[src.length - take + i];
+        cum[li][i] = running;
+      }
+      if (running > maxTotal) maxTotal = running;
+    }
+    final m = (max != null && max! > 0)
+        ? max!
+        : (maxTotal * 1.15 <= 1 ? 1 : maxTotal * 1.15);
+
+    if (grid) {
+      final gp = Paint()
+        ..color = Colors.white.withValues(alpha: 0.06)
+        ..strokeWidth = 1;
+      for (final f in [0.25, 0.5, 0.75]) {
+        final y = size.height * f;
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), gp);
+      }
+    }
+
+    for (var li = 0; li < layers.length; li++) {
+      final path = Path();
+      for (var i = 0; i < take; i++) {
+        final x = i * step;
+        final y = size.height * (1 - (cum[li][i] / m).clamp(0, 1));
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
+      }
+      for (var i = take - 1; i >= 0; i--) {
+        final x = i * step;
+        final lower = li == 0 ? 0.0 : cum[li - 1][i];
+        final y = size.height * (1 - (lower / m).clamp(0, 1));
+        path.lineTo(x, y);
+      }
+      path.close();
+      canvas.drawPath(path, Paint()..color = layers[li].color.withValues(alpha: 0.8));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StackedPainter old) =>
+      old.layers != layers || old.max != max;
+}
+
 /// btop 风格的每核竖条网格（悬停显示核号/占用/频率）。
 class CoreBars extends StatelessWidget {
   const CoreBars({super.key, required this.values, required this.colorFor, this.tooltipFor});
