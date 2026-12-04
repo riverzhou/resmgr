@@ -41,6 +41,15 @@ class AppState extends ChangeNotifier {
   double tickMs = 1000;
   double procTickMs = 3000;
 
+  /// 图形风格：0 面积 / 1 线 / 2 柱（btop symbols 配置对应）。
+  int graphStyle = 0;
+
+  void setGraphStyle(int v) {
+    graphStyle = v;
+    _persist();
+    notifyListeners();
+  }
+
   // 导航
   int viewIndex = 0;
 
@@ -154,6 +163,8 @@ class AppState extends ChangeNotifier {
     if (tm is bool) treeMode = tm;
     final gb = m['groupByName'];
     if (gb is bool) groupByName = gb;
+    final gs = m['graphStyle'];
+    if (gs is int && gs >= 0 && gs <= 2) graphStyle = gs;
     final hb = m['hiddenBoxes'];
     if (hb is List) {
       hiddenBoxes
@@ -171,6 +182,7 @@ class AppState extends ChangeNotifier {
       'treeMode': treeMode,
       'groupByName': groupByName,
       'hiddenBoxes': hiddenBoxes.toList(),
+      'graphStyle': graphStyle,
     });
   }
 

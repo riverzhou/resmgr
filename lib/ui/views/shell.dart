@@ -6,6 +6,7 @@ import '../../core/metrics/models.dart';
 import '../state/app_state.dart';
 import '../theme/palette.dart';
 import '../util/format.dart';
+import '../widgets/graph.dart';
 import 'overview_view.dart';
 import 'performance_view.dart';
 import 'processes_view.dart';
@@ -61,7 +62,9 @@ class _ResmgrShellState extends State<ResmgrShell> {
           ),
           _TabBar(palette: palette, state: state),
           Expanded(
-            child: AnimatedSwitcher(
+            child: GraphStyleScope(
+              style: GraphStyle.values[state.graphStyle.clamp(0, GraphStyle.values.length - 1)],
+              child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 220),
               switchInCurve: Curves.easeOut,
               // 默认居中会让内容短时上下留白，这里顶对齐
@@ -78,6 +81,7 @@ class _ResmgrShellState extends State<ResmgrShell> {
                 3 => SettingsView(key: const ValueKey(3), state: state),
                 _ => OverviewView(key: const ValueKey(0), state: state),
               },
+              ),
             ),
           ),
           _StatusBar(palette: palette, state: state, snap: snap),

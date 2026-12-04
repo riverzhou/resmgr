@@ -72,6 +72,17 @@ class SettingsView extends StatelessWidget {
         const SizedBox(height: 14),
         _Section(
           palette: p,
+          title: '图形风格',
+          child: _ChipGroup(
+            palette: p,
+            options: const [(0.0, '面积'), (1.0, '线'), (2.0, '柱')],
+            value: state.graphStyle.toDouble(),
+            onChanged: (v) => state.setGraphStyle(v.round()),
+          ),
+        ),
+        const SizedBox(height: 14),
+        _Section(
+          palette: p,
           title: '总览盒（布局预设）',
           child: Wrap(
             spacing: 8,

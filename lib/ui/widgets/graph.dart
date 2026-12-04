@@ -1,5 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 
+/// 图形风格（btop symbols 配置项的 Flutter 对应）。
+enum GraphStyle { area, line, bars }
+
+/// 通过 InheritedWidget 全局下发图形风格，避免逐调用点传参。
+class GraphStyleScope extends InheritedWidget {
+  const GraphStyleScope({super.key, required this.style, required super.child});
+
+  final GraphStyle style;
+
+  static GraphStyle of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GraphStyleScope>()?.style ??
+      GraphStyle.area;
+
+  @override
+  bool updateShouldNotify(GraphStyleScope old) => old.style != style;
+}
+
 /// 自绘渐变面积图：平滑曲线 + 辉光描边 + 悬停十字线。
 ///
 /// [data] 为最近 N 个采样（从旧到新）；[max] 为纵轴上限，
@@ -15,6 +32,7 @@ class SeriesGraph extends StatelessWidget {
     this.max,
     this.fill = true,
     this.grid = true,
+    this.style,
     this.hoverIndex,
     this.onHover,
   });
@@ -28,6 +46,9 @@ class SeriesGraph extends StatelessWidget {
   final double? max;
   final bool fill;
   final bool grid;
+
+  /// 覆盖全局 [GraphStyleScope]；null = 跟随全局。
+  final GraphStyle? style;
 
   /// 悬停点索引（父级通过 [onHover] 维护）。
   final int? hoverIndex;
@@ -53,6 +74,7 @@ class SeriesGraph extends StatelessWidget {
           max: max,
           fill: fill,
           grid: grid,
+          style: style ?? GraphStyleScope.of(context),
           hoverIndex: hoverIndex,
         ),
         size: Size.infinite,
@@ -77,6 +99,7 @@ class _GraphPainter extends CustomPainter {
     required this.max,
     required this.fill,
     required this.grid,
+    required this.style,
     required this.hoverIndex,
   });
 
@@ -87,6 +110,7 @@ class _GraphPainter extends CustomPainter {
   final double? max;
   final bool fill;
   final bool grid;
+  final GraphStyle style;
   final int? hoverIndex;
 
   /// 取尾部不超过像素宽度的采样窗口。
@@ -116,6 +140,15 @@ class _GraphPainter extends CustomPainter {
     final view = _view(size);
     if (view.isEmpty) return;
     final m = _resolveMax(view);
+    if (style == GraphStyle.bars) {
+      _paintBars(canvas, size, view, color, m);
+      final sb = second;
+      if (sb != null && sb.isNotEmpty) {
+        _paintBars(canvas, size, sb.sublist(sb.length - view.length.clamp(1, sb.length)), secondColor, _resolveMax(sb));
+      }
+      _paintHover(canvas, size, view, m);
+      return;
+    }
     _paintSeries(canvas, size, view, color, m, primary: true);
     final s = second;
     if (s != null && s.isNotEmpty) {
@@ -155,7 +188,7 @@ class _GraphPainter extends CustomPainter {
     }
     path.lineTo((take - 1) * step, yOf(view.last));
 
-    if (fill) {
+    if (fill && style == GraphStyle.area) {
       final fillPath = Path.from(path)
         ..lineTo((take - 1) * step, size.height)
         ..lineTo(0, size.height)
@@ -203,6 +236,27 @@ class _GraphPainter extends CustomPainter {
     );
   }
 
+  /// 柱状风格：每个采样一根圆角竖条。
+  void _paintBars(Canvas canvas, Size size, List<double> view, Color color, double m) {
+    final take = view.length;
+    final step = take == 1 ? size.width : size.width / (take - 1);
+    final barW = (step * 0.7).clamp(1.0, 6.0);
+    final paint = Paint()..color = color.withValues(alpha: 0.8);
+    for (var i = 0; i < take; i++) {
+      final x = take == 1 ? size.width / 2 : i * step;
+      final y = size.height * (1 - (view[i] / m).clamp(0, 1));
+      final h = size.height - y;
+      if (h <= 0.5) continue;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(x - barW / 2, y, barW, h),
+          Radius.circular(barW / 2.5),
+        ),
+        paint,
+      );
+    }
+  }
+
   void _paintHover(Canvas canvas, Size size, List<double> view, double m) {
     final i = hoverIndex;
     final n = data.length;
@@ -236,6 +290,7 @@ class _GraphPainter extends CustomPainter {
       old.second != second ||
       old.color != color ||
       old.max != max ||
+      old.style != style ||
       old.hoverIndex != hoverIndex;
 }
 
