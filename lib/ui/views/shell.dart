@@ -64,6 +64,14 @@ class _ResmgrShellState extends State<ResmgrShell> {
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 220),
               switchInCurve: Curves.easeOut,
+              // 默认居中会让内容短时上下留白，这里顶对齐
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.topCenter,
+                children: [
+                  ...previous,
+                  ?current,
+                ],
+              ),
               child: switch (state.viewIndex) {
                 1 => PerformanceView(key: const ValueKey(1), state: state),
                 2 => ProcessesView(key: const ValueKey(2), state: state),

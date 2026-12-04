@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/metrics/metrics_service.dart';
@@ -30,6 +32,9 @@ class _ResmgrAppState extends State<ResmgrApp> {
     SettingsStore.load().then((m) {
       if (mounted) _state.applyLoaded(m);
     });
+    // 环境变量 RESMGR_VIEW=0..3 可指定启动页（调试/用户直达）
+    final view = int.tryParse(Platform.environment['RESMGR_VIEW'] ?? '');
+    if (view != null && view >= 0 && view <= 3) _state.setView(view);
     _service.start();
   }
 

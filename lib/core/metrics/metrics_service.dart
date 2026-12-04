@@ -103,11 +103,17 @@ class MetricsService {
     if (paused || _busyFast) return;
     _busyFast = true;
     try {
+      // 逐项推送：避免串行采集导致首屏长时间空白
       _cpu = await _safe(collector.cpu) ?? _cpu;
+      _emit();
       _mem = await _safe(collector.mem) ?? _mem;
+      _emit();
       _disks = await _safe(collector.disks) ?? _disks;
+      _emit();
       _nets = await _safe(collector.nets) ?? _nets;
+      _emit();
       _gpus = await _safe(collector.gpus) ?? _gpus;
+      _emit();
       final b = await _safe(collector.battery);
       if (b != null) _battery = b;
       _emit();
