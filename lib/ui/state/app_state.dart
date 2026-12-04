@@ -1,0 +1,160 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../../core/metrics/metrics_service.dart';
+import '../../core/metrics/models.dart';
+
+/// 历史环形缓冲：key -> 最近 [cap] 个采样。
+class HistoryStore {
+  static const cap = 900;
+  final Map<String, List<double>> _h = {};
+
+  void push(String key, double v) {
+    final l = _h.putIfAbsent(key, () => []);
+    l.add(v);
+    if (l.length > cap) l.removeAt(0);
+  }
+
+  List<double> get(String key) => _h[key] ?? const [];
+
+  void clear() => _h.clear();
+}
+
+/// 全局 UI 状态：设置、暂停、页签、选中进程、历史缓冲。
+class AppState extends ChangeNotifier {
+  AppState(this.service) {
+    _sub = service.stream.listen(_onSnapshot);
+    service.paused = paused;
+  }
+
+  final MetricsService service;
+  final HistoryStore history = HistoryStore();
+  StreamSubscription<Snapshot>? _sub;
+
+  Snapshot? latest;
+
+  // 设置
+  bool paused = false;
+  int paletteIndex = 0;
+  double tickMs = 1000;
+  double procTickMs = 3000;
+
+  // 导航
+  int viewIndex = 0;
+
+  // 进程页
+  String processFilter = '';
+  int sortColumn = 0; // 0=pid 1=name 2=cpu 3=mem 4=user
+  bool sortAsc = false;
+  int? selectedPid;
+  bool treeMode = true;
+  final Set<int> _collapsed = {};
+
+  void _onSnapshot(Snapshot s) {
+    latest = s;
+    _pushHistory(s);
+    notifyListeners();
+  }
+
+  void _pushHistory(Snapshot s) {
+    final cpu = s.cpu;
+    if (cpu != null) {
+      history.push('cpu.total', cpu.usage);
+      for (var i = 0; i < cpu.cores.length; i++) {
+        history.push('cpu.core.$i', cpu.cores[i].usage);
+      }
+    }
+    final mem = s.mem;
+    if (mem != null) {
+      history.push('mem.used.pct', mem.usedPct);
+      if (mem.swapTotalMiB != null && mem.swapTotalMiB! > 0) {
+        history.push('mem.swap.pct', mem.swapPct);
+      }
+    }
+    for (final d in s.disks) {
+      history.push('disk.${d.id}.r', d.readBps);
+      history.push('disk.${d.id}.w', d.writeBps);
+    }
+    for (final n in s.nets) {
+      history.push('net.${n.iface}.d', n.downBps);
+      history.push('net.${n.iface}.u', n.upBps);
+    }
+    for (final g in s.gpus) {
+      final k = g.name.replaceAll(RegExp(r'\W+'), '');
+      final usage = g.usage;
+      if (usage != null) history.push('gpu.$k.usage', usage);
+      if (g.memUsedMiB != null) history.push('gpu.$k.mem', g.memPct);
+      for (final e in g.engines.entries) {
+        history.push('gpu.$k.e.${e.key}', e.value);
+      }
+    }
+  }
+
+  void togglePaused() {
+    paused = !paused;
+    service.paused = paused;
+    notifyListeners();
+  }
+
+  void setTickMs(double v) {
+    tickMs = v;
+    service.tick = Duration(milliseconds: v.round());
+    notifyListeners();
+  }
+
+  void setProcTickMs(double v) {
+    procTickMs = v;
+    service.procTick = Duration(milliseconds: v.round());
+    notifyListeners();
+  }
+
+  void setPaletteIndex(int i) {
+    paletteIndex = i;
+    notifyListeners();
+  }
+
+  void setView(int i) {
+    viewIndex = i;
+    notifyListeners();
+  }
+
+  void setProcessFilter(String v) {
+    processFilter = v;
+    notifyListeners();
+  }
+
+  void sortBy(int column) {
+    if (sortColumn == column) {
+      sortAsc = !sortAsc;
+    } else {
+      sortColumn = column;
+      sortAsc = false; // 默认降序（热点在前）
+    }
+    notifyListeners();
+  }
+
+  void selectPid(int? pid) {
+    selectedPid = pid;
+    notifyListeners();
+  }
+
+  void toggleTree() {
+    treeMode = !treeMode;
+    notifyListeners();
+  }
+
+  void toggleCollapsed(int pid) {
+    if (!_collapsed.remove(pid)) _collapsed.add(pid);
+    notifyListeners();
+  }
+
+  bool isCollapsed(int pid) => _collapsed.contains(pid);
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+}
+

@@ -1,0 +1,348 @@
+import 'package:material_ui/material_ui.dart';
+
+/// 自绘渐变面积图：平滑曲线 + 辉光描边 + 悬停十字线。
+///
+/// [data] 为最近 N 个采样（从旧到新）；[max] 为纵轴上限；
+/// [second]/[secondColor] 可选叠加第二条序列（如上/下行速率）。
+class SeriesGraph extends StatelessWidget {
+  const SeriesGraph({
+    super.key,
+    required this.data,
+    required this.color,
+    this.second,
+    this.secondColor,
+    this.max = 100,
+    this.fill = true,
+    this.grid = true,
+    this.hoverIndex,
+    this.onHover,
+  });
+
+  final List<double> data;
+  final Color color;
+  final List<double>? second;
+  final Color? secondColor;
+  final double max;
+  final bool fill;
+  final bool grid;
+
+  /// 悬停点索引（父级通过 [onHover] 维护）。
+  final int? hoverIndex;
+  final void Function(int? index)? onHover;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onHover: (e) {
+        final cb = onHover;
+        if (cb == null) return;
+        final box = context.findRenderObject() as RenderBox?;
+        if (box == null) return;
+        final x = e.localPosition.dx;
+        cb(indexAt(x, box.size.width));
+      },
+      onExit: (_) => onHover?.call(null),
+      child: CustomPaint(
+        painter: _GraphPainter(
+          data: data,
+          second: second,
+          color: color,
+          secondColor: secondColor ?? color,
+          max: max,
+          fill: fill,
+          grid: grid,
+          hoverIndex: hoverIndex,
+        ),
+        size: Size.infinite,
+      ),
+    );
+  }
+
+  /// 像素 x → 数据索引。
+  int? indexAt(double x, double width) {
+    final n = data.length;
+    if (n == 0 || width <= 0) return null;
+    final i = (x / width * (n - 1)).round().clamp(0, n - 1);
+    return i;
+  }
+}
+
+class _GraphPainter extends CustomPainter {
+  _GraphPainter({
+    required this.data,
+    required this.second,
+    required this.color,
+    required this.secondColor,
+    required this.max,
+    required this.fill,
+    required this.grid,
+    required this.hoverIndex,
+  });
+
+  final List<double> data;
+  final List<double>? second;
+  final Color color;
+  final Color secondColor;
+  final double max;
+  final bool fill;
+  final bool grid;
+  final int? hoverIndex;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (grid) _paintGrid(canvas, size);
+    if (data.isEmpty) return;
+    _paintSeries(canvas, size, data, color, primary: true);
+    final s = second;
+    if (s != null && s.isNotEmpty) {
+      _paintSeries(canvas, size, s, secondColor, primary: false);
+    }
+    _paintHover(canvas, size);
+  }
+
+  void _paintGrid(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.06)
+      ..strokeWidth = 1;
+    for (final f in [0.25, 0.5, 0.75]) {
+      final y = size.height * f;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  void _paintSeries(
+    Canvas canvas,
+    Size size,
+    List<double> series,
+    Color color, {
+    required bool primary,
+  }) {
+    final n = series.length;
+    // 最多绘制 width 个点，超出取尾部
+    final take = n.clamp(1, size.width.toInt().clamp(1, n));
+    final view = series.sublist(n - take);
+    final step = take == 1 ? 0.0 : size.width / (take - 1);
+    double yOf(double v) => size.height * (1 - (v / max).clamp(0, 1));
+
+    final path = Path()..moveTo(0, yOf(view.first));
+    for (var i = 1; i < take; i++) {
+      final x0 = (i - 1) * step, x1 = i * step;
+      final y0 = yOf(view[i - 1]), y1 = yOf(view[i]);
+      path.quadraticBezierTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+    }
+    path.lineTo((take - 1) * step, yOf(view.last));
+
+    if (fill) {
+      final fillPath = Path.from(path)
+        ..lineTo((take - 1) * step, size.height)
+        ..lineTo(0, size.height)
+        ..close();
+      canvas.drawPath(
+        fillPath,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: 0.32), color.withValues(alpha: 0.02)],
+          ).createShader(Offset.zero & size),
+      );
+    }
+
+    // 辉光 + 主线
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color.withValues(alpha: primary ? 0.5 : 0.3)
+        ..strokeWidth = 3.2
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..strokeWidth = primary ? 1.8 : 1.4
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // 末端亮点
+    final lastX = (take - 1) * step;
+    final lastY = yOf(view.last);
+    canvas.drawCircle(
+      Offset(lastX, lastY),
+      2.6,
+      Paint()..color = color,
+    );
+    canvas.drawCircle(
+      Offset(lastX, lastY),
+      5.5,
+      Paint()
+        ..color = color.withValues(alpha: 0.25)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+    );
+  }
+
+  void _paintHover(Canvas canvas, Size size) {
+    final i = hoverIndex;
+    final n = data.length;
+    if (i == null || n == 0 || i < 0 || i >= n) return;
+    final take = n.clamp(1, size.width.toInt().clamp(1, n));
+    final view = data.sublist(n - take);
+    final idx = i - (n - take);
+    if (idx < 0 || idx >= take) return;
+    final step = take == 1 ? 0.0 : size.width / (take - 1);
+    final x = idx * step;
+    canvas.drawLine(
+      Offset(x, 0),
+      Offset(x, size.height),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.25)
+        ..strokeWidth = 1,
+    );
+    final y = size.height * (1 - (view[idx] / max).clamp(0, 1));
+    canvas.drawCircle(Offset(x, y), 3.5, Paint()..color = Colors.white);
+    canvas.drawCircle(
+      Offset(x, y),
+      7,
+      Paint()
+        ..color = color.withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GraphPainter old) =>
+      old.data != data ||
+      old.second != second ||
+      old.color != color ||
+      old.max != max ||
+      old.hoverIndex != hoverIndex;
+}
+
+/// 一组小柱状历史图（btop 风格的 per-core 竖条网格）。
+class CoreBars extends StatelessWidget {
+  const CoreBars({super.key, required this.values, required this.colorFor, this.tooltipFor});
+
+  final List<double> values;
+  final Color Function(double pct) colorFor;
+  final String Function(int index, double pct)? tooltipFor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (var i = 0; i < values.length; i++)
+          Tooltip(
+            message: tooltipFor?.call(i, values[i]) ?? '#$i',
+            child: _CoreBar(pct: values[i], color: colorFor(values[i])),
+          ),
+      ],
+    );
+  }
+}
+
+class _CoreBar extends StatelessWidget {
+  const _CoreBar({required this.pct, required this.color});
+
+  final double pct;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    const h = 44.0;
+    const w = 9.0;
+    final frac = (pct / 100).clamp(0.0, 1.0);
+    return SizedBox(
+      width: w,
+      height: h,
+      child: Stack(
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.07),
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOut,
+              height: h * frac,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: [color.withValues(alpha: 0.65), color],
+                ),
+                borderRadius: BorderRadius.circular(3),
+                boxShadow: frac > 0.02
+                    ? [
+                        BoxShadow(
+                          color: color.withValues(alpha: 0.45),
+                          blurRadius: 6,
+                        ),
+                      ]
+                    : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 水平分段堆叠条（内存 used/cached/available 等）。
+class StackedBar extends StatelessWidget {
+  const StackedBar({
+    super.key,
+    required this.segments,
+    this.height = 10,
+  });
+
+  /// (值, 颜色, 标签) 列表，按总长归一化。
+  final List<({double value, Color color, String label})> segments;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final total = segments.fold<double>(0, (a, s) => a + s.value);
+        if (total <= 0) {
+          return Container(
+            height: height,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(5),
+            ),
+          );
+        }
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(5),
+          child: SizedBox(
+            height: height,
+            child: Row(
+              children: [
+                for (final s in segments)
+                  if (s.value > 0)
+                    Tooltip(
+                      message: '${s.label} ${(s.value / total * 100).toStringAsFixed(0)}%',
+                      child: Container(
+                        width: constraints.maxWidth * s.value / total,
+                        color: s.color,
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
