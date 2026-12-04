@@ -45,6 +45,10 @@ void main() {
     await tester.pump();
     state.setProcessFilter('');
     await tester.pump();
+    state.toggleGroupByName();
+    await tester.pump();
+    state.toggleGroupByName();
+    await tester.pump();
 
     await pumpView((s) => SettingsView(state: s));
 

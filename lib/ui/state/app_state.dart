@@ -50,6 +50,11 @@ class AppState extends ChangeNotifier {
   bool sortAsc = false;
   int? selectedPid;
   bool treeMode = true;
+
+  /// 按镜像名聚合（任务管理器"应用"式分组）。
+  bool groupByName = false;
+  final Set<String> _groupCollapsed = {};
+
   final Set<int> _collapsed = {};
 
   void _onSnapshot(Snapshot s) {
@@ -134,6 +139,8 @@ class AppState extends ChangeNotifier {
     }
     final tm = m['treeMode'];
     if (tm is bool) treeMode = tm;
+    final gb = m['groupByName'];
+    if (gb is bool) groupByName = gb;
     notifyListeners();
   }
 
@@ -143,6 +150,7 @@ class AppState extends ChangeNotifier {
       'tickMs': tickMs,
       'procTickMs': procTickMs,
       'treeMode': treeMode,
+      'groupByName': groupByName,
     });
   }
 
@@ -176,6 +184,19 @@ class AppState extends ChangeNotifier {
     _persist();
     notifyListeners();
   }
+
+  void toggleGroupByName() {
+    groupByName = !groupByName;
+    _persist();
+    notifyListeners();
+  }
+
+  void toggleGroupCollapsed(String key) {
+    if (!_groupCollapsed.remove(key)) _groupCollapsed.add(key);
+    notifyListeners();
+  }
+
+  bool isGroupCollapsed(String key) => _groupCollapsed.contains(key);
 
   void toggleCollapsed(int pid) {
     if (!_collapsed.remove(pid)) _collapsed.add(pid);

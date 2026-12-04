@@ -36,7 +36,9 @@ class _ProcessesViewState extends State<ProcessesView> {
     final procs = snap?.procs ?? const <ProcStat>[];
 
     final filtered = _applyFilter(procs, widget.state.processFilter);
-    final rows = widget.state.treeMode ? _flattenTree(filtered) : _sorted(filtered);
+    final rows = widget.state.groupByName
+        ? _grouped(filtered)
+        : (widget.state.treeMode ? _flattenTree(filtered) : _sorted(filtered));
     // 磁盘 I/O 列仅在平台可采集时出现（Linux /proc/[pid]/io）
     final hasDisk = procs.any((p) => p.diskReadBps != null || p.diskWriteBps != null);
 
@@ -98,6 +100,53 @@ class _ProcessesViewState extends State<ProcessesView> {
     ];
   }
 
+  /// 按镜像名聚合（任务管理器"应用"式）：聚合行 + 可展开成员。
+  List<_ProcRow> _grouped(List<ProcStat> procs) {
+    final map = <String, List<ProcStat>>{};
+    for (final p in procs) {
+      map.putIfAbsent(p.name, () => []).add(p);
+    }
+    final groups = <({String key, List<ProcStat> members})>[];
+    for (final e in map.entries) {
+      final members = [...e.value]..sort((a, b) => b.cpuPct.compareTo(a.cpuPct));
+      groups.add((key: e.key, members: members));
+    }
+    double sum(List<ProcStat> ms) => ms.fold(0, (a, m) => a + m.cpuPct);
+    groups.sort((a, b) => sum(b.members).compareTo(sum(a.members)));
+
+    final out = <_ProcRow>[];
+    for (final g in groups) {
+      final ms = g.members;
+      var rss = 0;
+      var th = 0;
+      for (final m in ms) {
+        rss += m.rssBytes ?? 0;
+        th += m.threads ?? 0;
+      }
+      final collapsed = widget.state.isGroupCollapsed(g.key);
+      out.add(_ProcRow(
+        pr: ProcStat(
+          pid: ms.first.pid,
+          ppid: 0,
+          name: g.key,
+          cpuPct: sum(ms),
+          rssBytes: rss,
+          threads: th,
+        ),
+        depth: 0,
+        hasChildren: ms.length > 1,
+        groupKey: g.key,
+        members: ms,
+      ));
+      if (!collapsed) {
+        for (final m in ms.skip(1)) {
+          out.add(_ProcRow(pr: m, depth: 1, hasChildren: false));
+        }
+      }
+    }
+    return out;
+  }
+
   List<_ProcRow> _flattenTree(List<ProcStat> procs) {
     final byPid = {for (final pr in procs) pr.pid: pr};
     final children = <int, List<ProcStat>>{};
@@ -131,10 +180,20 @@ class _ProcessesViewState extends State<ProcessesView> {
 }
 
 class _ProcRow {
-  const _ProcRow({required this.pr, required this.depth, required this.hasChildren});
+  const _ProcRow({
+    required this.pr,
+    required this.depth,
+    required this.hasChildren,
+    this.groupKey,
+    this.members = const [],
+  });
   final ProcStat pr;
   final int depth;
   final bool hasChildren;
+
+  /// 非 null 表示这是"按名称分组"的聚合行。
+  final String? groupKey;
+  final List<ProcStat> members;
 }
 
 class _Toolbar extends StatelessWidget {
@@ -194,6 +253,14 @@ class _Toolbar extends StatelessWidget {
               label: state.treeMode ? '树视图：开' : '树视图：关',
               active: state.treeMode,
               onTap: state.toggleTree,
+            ),
+            const SizedBox(width: 8),
+            _ToolButton(
+              palette: palette,
+              icon: Icons.folder_copy_rounded,
+              label: state.groupByName ? '按名分组：开' : '按名分组：关',
+              active: state.groupByName,
+              onTap: state.toggleGroupByName,
             ),
             const SizedBox(width: 8),
             Text(
@@ -363,9 +430,13 @@ class _ProcessRow extends StatelessWidget {
                     ),
                     if (row.hasChildren)
                       GestureDetector(
-                        onTap: () => state.toggleCollapsed(pr.pid),
+                        onTap: () => row.groupKey != null
+                            ? state.toggleGroupCollapsed(row.groupKey!)
+                            : state.toggleCollapsed(pr.pid),
                         child: Icon(
-                          state.isCollapsed(pr.pid)
+                          (row.groupKey != null
+                                  ? state.isGroupCollapsed(row.groupKey!)
+                                  : state.isCollapsed(pr.pid))
                               ? Icons.chevron_right_rounded
                               : Icons.expand_more_rounded,
                           size: 14,
@@ -377,12 +448,15 @@ class _ProcessRow extends StatelessWidget {
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        pr.name,
+                        row.groupKey != null
+                            ? '${pr.name}  ×${row.members.length}'
+                            : pr.name,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,
                           color: palette.text,
-                          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                          fontWeight:
+                              selected || row.groupKey != null ? FontWeight.w600 : FontWeight.w400,
                         ),
                       ),
                     ),
@@ -492,7 +566,11 @@ class _ProcessRow extends StatelessWidget {
           PopupMenuItem(
             value: 'tree',
             child: Text(
-              state.isCollapsed(pr.pid) ? '展开子进程' : '折叠子进程',
+              (row.groupKey != null
+                      ? state.isGroupCollapsed(row.groupKey!)
+                      : state.isCollapsed(pr.pid))
+                  ? '展开'
+                  : '折叠',
               style: TextStyle(color: palette.text, fontSize: 12.5),
             ),
           ),
@@ -513,7 +591,11 @@ class _ProcessRow extends StatelessWidget {
     );
     switch (choice) {
       case 'tree':
-        state.toggleCollapsed(pr.pid);
+        if (row.groupKey != null) {
+          state.toggleGroupCollapsed(row.groupKey!);
+        } else {
+          state.toggleCollapsed(pr.pid);
+        }
       case 'details':
         if (!context.mounted) return;
         _showDetails(context);
