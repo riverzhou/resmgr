@@ -39,18 +39,23 @@ class OverviewView extends StatelessWidget {
         ),
       );
     }
+    // 首帧交错入场：淡入 + 上浮
+    final entered = <Widget>[
+      for (var i = 0; i < boxes.length; i++)
+        _Enter(delay: Duration(milliseconds: 60 * i), child: boxes[i]),
+    ];
     final rows = <Widget>[];
-    for (var i = 0; i < boxes.length; i += 2) {
+    for (var i = 0; i < entered.length; i += 2) {
       rows.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: boxes[i]),
-              if (i + 1 < boxes.length) ...[
+              Expanded(child: entered[i]),
+              if (i + 1 < entered.length) ...[
                 const _Gap(),
-                Expanded(child: boxes[i + 1]),
+                Expanded(child: entered[i + 1]),
               ],
             ],
           ),
@@ -61,6 +66,48 @@ class OverviewView extends StatelessWidget {
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
       child: Column(children: rows),
+    );
+  }
+}
+
+/// 入场动画：延迟后淡入 + 轻微上浮，仅播放一次。
+class _Enter extends StatefulWidget {
+  const _Enter({required this.delay, required this.child});
+
+  final Duration delay;
+  final Widget child;
+
+  @override
+  State<_Enter> createState() => _EnterState();
+}
+
+class _EnterState extends State<_Enter> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(widget.delay, () {
+      if (mounted) _ctrl.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final curved = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0, 0.04), end: Offset.zero).animate(curved),
+        child: widget.child,
+      ),
     );
   }
 }

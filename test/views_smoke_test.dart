@@ -50,6 +50,14 @@ void main() {
     state.toggleGroupByName();
     await tester.pump();
 
+    // 盒可见性：隐藏 CPU 盒后总览不应再有 'CPU' 标题
+    state.toggleBox('cpu');
+    await pumpView((s) => OverviewView(state: s));
+    expect(find.text('CPU'), findsNothing);
+    state.toggleBox('cpu');
+    await pumpView((s) => OverviewView(state: s));
+    expect(find.text('CPU'), findsOneWidget);
+
     await pumpView((s) => SettingsView(state: s));
 
     state.dispose();

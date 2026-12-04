@@ -6,6 +6,7 @@ import '../../core/metrics/models.dart';
 import '../state/app_state.dart';
 import '../theme/palette.dart';
 import '../util/format.dart';
+import '../widgets/ambient.dart';
 import '../widgets/graph.dart';
 import 'overview_view.dart';
 import 'performance_view.dart';
@@ -48,7 +49,10 @@ class _ResmgrShellState extends State<ResmgrShell> {
     final info = snap?.info;
 
     return Scaffold(
-      body: Column(
+      body: Stack(
+        children: [
+          Positioned.fill(child: AmbientBackground(palette: palette)),
+          Column(
         children: [
           _TopBar(
             palette: palette,
@@ -85,6 +89,8 @@ class _ResmgrShellState extends State<ResmgrShell> {
             ),
           ),
           _StatusBar(palette: palette, state: state, snap: snap),
+        ],
+      ),
         ],
       ),
     );

@@ -378,7 +378,7 @@ class _HeaderRow extends StatelessWidget {
   }
 }
 
-class _ProcessRow extends StatelessWidget {
+class _ProcessRow extends StatefulWidget {
   const _ProcessRow({
     required this.palette,
     required this.state,
@@ -392,10 +392,24 @@ class _ProcessRow extends StatelessWidget {
   final bool hasDisk;
 
   @override
+  State<_ProcessRow> createState() => _ProcessRowState();
+}
+
+class _ProcessRowState extends State<_ProcessRow> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final state = widget.state;
+    final row = widget.row;
+    final hasDisk = widget.hasDisk;
     final pr = row.pr;
     final selected = state.selectedPid == pr.pid;
-    return GestureDetector(
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
       onTap: () => state.selectPid(pr.pid),
       onSecondaryTap: () => _showMenu(context),
       onDoubleTap: () => _showDetails(context),
@@ -404,7 +418,9 @@ class _ProcessRow extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected
               ? palette.accent.withValues(alpha: 0.14)
-              : (pr.pid.isEven ? Colors.transparent : palette.text.withValues(alpha: 0.025)),
+              : _hover
+                  ? palette.text.withValues(alpha: 0.05)
+                  : (pr.pid.isEven ? Colors.transparent : palette.text.withValues(alpha: 0.025)),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -538,10 +554,14 @@ class _ProcessRow extends StatelessWidget {
           ),
         ),
       ),
+      ),
     );
   }
 
   Future<void> _showMenu(BuildContext context) async {
+    final palette = widget.palette;
+    final state = widget.state;
+    final row = widget.row;
     final pr = row.pr;
     final box = context.findRenderObject() as RenderBox?;
     final overlay = Overlay.maybeOf(context);
@@ -608,6 +628,8 @@ class _ProcessRow extends StatelessWidget {
   }
 
   Future<void> _confirmKill(BuildContext context, ProcStat pr) async {
+    final palette = widget.palette;
+    final state = widget.state;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -640,6 +662,8 @@ class _ProcessRow extends StatelessWidget {
   }
 
   void _showDetails(BuildContext context) {
+    final palette = widget.palette;
+    final row = widget.row;
     final pr = row.pr;
     showDialog<void>(
       context: context,

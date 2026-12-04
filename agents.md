@@ -51,4 +51,6 @@ flutter build <windows|macos|linux>    # 构建发布版
 - [x] 确定状态管理方案、依赖清单（ChangeNotifier + pubspec 零三方依赖，仅 flutter/material_ui）
 - [x] 确定开源 License（GPL-3.0，见 LICENSE）
 - [x] macOS 每核 CPU 占用（mach host_processor_info FFI + stride/合理性校验回退；待 Mac 实机验证）
-- [ ] macOS/Linux 构建验证（需对应平台工具链）
+- [ ] macOS/Linux 构建验证（需对应平台工具链；**2026-12-04 用户决定暂不验证**：
+  WSL 内现有 Flutter 为 Windows 格式无法运行，用户选择不另装/不修；代码层由
+  `flutter analyze`（平台无关）与视图测试保证）
