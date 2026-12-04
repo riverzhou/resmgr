@@ -55,6 +55,19 @@ class AppState extends ChangeNotifier {
   bool groupByName = false;
   final Set<String> _groupCollapsed = {};
 
+  /// 总览页隐藏的盒（btop presets 式的布局自定义）。
+  final Set<String> hiddenBoxes = {};
+
+  static const allBoxes = ['cpu', 'gpu', 'mem', 'disk', 'net', 'proc'];
+
+  bool isBoxHidden(String key) => hiddenBoxes.contains(key);
+
+  void toggleBox(String key) {
+    if (!hiddenBoxes.remove(key)) hiddenBoxes.add(key);
+    _persist();
+    notifyListeners();
+  }
+
   final Set<int> _collapsed = {};
 
   void _onSnapshot(Snapshot s) {
@@ -141,6 +154,12 @@ class AppState extends ChangeNotifier {
     if (tm is bool) treeMode = tm;
     final gb = m['groupByName'];
     if (gb is bool) groupByName = gb;
+    final hb = m['hiddenBoxes'];
+    if (hb is List) {
+      hiddenBoxes
+        ..clear()
+        ..addAll(hb.whereType<String>().where(allBoxes.contains));
+    }
     notifyListeners();
   }
 
@@ -151,6 +170,7 @@ class AppState extends ChangeNotifier {
       'procTickMs': procTickMs,
       'treeMode': treeMode,
       'groupByName': groupByName,
+      'hiddenBoxes': hiddenBoxes.toList(),
     });
   }
 

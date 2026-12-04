@@ -22,38 +22,45 @@ class OverviewView extends StatelessWidget {
       return const Center(child: CircularProgressIndicator());
     }
 
+    // 盒可见性由设置驱动（btop presets 式布局自定义），按两列自动分行
+    final boxes = <Widget>[
+      if (!state.isBoxHidden('cpu')) _cpuBox(p, state, snap),
+      if (!state.isBoxHidden('gpu')) _gpuBox(p, state, snap),
+      if (!state.isBoxHidden('mem')) _memBox(p, state, snap),
+      if (!state.isBoxHidden('disk')) _diskBox(p, state, snap),
+      if (!state.isBoxHidden('net')) _netBox(p, state, snap),
+      if (!state.isBoxHidden('proc')) _procBox(p, state, snap),
+    ];
+    if (boxes.isEmpty) {
+      return Center(
+        child: Text(
+          '所有盒均已隐藏 —— 到设置页重新勾选',
+          style: TextStyle(color: p.textDim, fontSize: 13),
+        ),
+      );
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < boxes.length; i += 2) {
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: boxes[i]),
+              if (i + 1 < boxes.length) ...[
+                const _Gap(),
+                Expanded(child: boxes[i + 1]),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      child: Column(
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _cpuBox(p, state, snap)),
-              const _Gap(),
-              Expanded(child: _gpuBox(p, state, snap)),
-            ],
-          ),
-          const _Gap(),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _memBox(p, state, snap)),
-              const _Gap(),
-              Expanded(child: _diskBox(p, state, snap)),
-            ],
-          ),
-          const _Gap(),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _netBox(p, state, snap)),
-              const _Gap(),
-              Expanded(child: _procBox(p, state, snap)),
-            ],
-          ),
-        ],
-      ),
+      child: Column(children: rows),
     );
   }
 }
@@ -100,10 +107,11 @@ Widget _cpuBox(ResmgrPalette p, AppState state, Snapshot snap) {
       children: [
         SizedBox(
           height: 90,
-          child: SeriesGraph(
+          child: ReadoutGraph(
             data: state.history.get('cpu.total'),
             color: p.series[0],
             max: 100,
+            formatter: (v) => '${v.toStringAsFixed(1)}%',
           ),
         ),
         const SizedBox(height: 10),
@@ -157,10 +165,11 @@ Widget _gpuBox(ResmgrPalette p, AppState state, Snapshot snap) {
       children: [
         SizedBox(
           height: 56,
-          child: SeriesGraph(
+          child: ReadoutGraph(
             data: state.history.get('gpu.$key.usage'),
             color: p.series[3],
             max: 100,
+            formatter: (v) => '${v.toStringAsFixed(1)}%',
           ),
         ),
         const SizedBox(height: 8),
@@ -229,10 +238,11 @@ Widget _memBox(ResmgrPalette p, AppState state, Snapshot snap) {
             Expanded(
               child: SizedBox(
                 height: 46,
-                child: SeriesGraph(
+                child: ReadoutGraph(
                   data: state.history.get('mem.used.pct'),
                   color: p.series[4],
                   max: 100,
+                  formatter: (v) => '${v.toStringAsFixed(1)}%',
                 ),
               ),
             ),
@@ -240,10 +250,11 @@ Widget _memBox(ResmgrPalette p, AppState state, Snapshot snap) {
             Expanded(
               child: SizedBox(
                 height: 46,
-                child: SeriesGraph(
+                child: ReadoutGraph(
                   data: state.history.get('mem.swap.pct'),
                   color: p.series[2],
                   max: 100,
+                  formatter: (v) => '${v.toStringAsFixed(1)}%',
                 ),
               ),
             ),
@@ -300,9 +311,10 @@ Widget _diskBox(ResmgrPalette p, AppState state, Snapshot snap) {
                     Expanded(
                       child: SizedBox(
                         height: 26,
-                        child: SeriesGraph(
+                        child: ReadoutGraph(
                           data: state.history.get('disk.${d.id}.r'),
                           color: p.series[2],
+                          formatter: formatBps,
                         ),
                       ),
                     ),
@@ -310,9 +322,10 @@ Widget _diskBox(ResmgrPalette p, AppState state, Snapshot snap) {
                     Expanded(
                       child: SizedBox(
                         height: 26,
-                        child: SeriesGraph(
+                        child: ReadoutGraph(
                           data: state.history.get('disk.${d.id}.w'),
                           color: p.series[6],
+                          formatter: formatBps,
                         ),
                       ),
                     ),

@@ -5,7 +5,16 @@ import 'package:material_ui/material_ui.dart';
 import '../state/app_state.dart';
 import '../theme/palette.dart';
 
-/// 设置页：主题、采样频率、进程视图偏好、关于。
+const _boxNames = {
+  'cpu': 'CPU',
+  'gpu': 'GPU',
+  'mem': '内存',
+  'disk': '磁盘',
+  'net': '网络',
+  'proc': '进程',
+};
+
+/// 设置页：主题、采样频率、进程视图偏好、总览盒布局、关于。
 class SettingsView extends StatelessWidget {
   const SettingsView({super.key, required this.state});
 
@@ -57,6 +66,24 @@ class SettingsView extends StatelessWidget {
                 active: state.treeMode,
                 onTap: state.toggleTree,
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        _Section(
+          palette: p,
+          title: '总览盒（布局预设）',
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final key in AppState.allBoxes)
+                _Toggle(
+                  palette: p,
+                  label: _boxNames[key] ?? key,
+                  active: !state.isBoxHidden(key),
+                  onTap: () => state.toggleBox(key),
+                ),
             ],
           ),
         ),
