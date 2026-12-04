@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 /// 自绘渐变面积图：平滑曲线 + 辉光描边 + 悬停十字线。
 ///
-/// [data] 为最近 N 个采样（从旧到新）；[max] 为纵轴上限；
+/// [data] 为最近 N 个采样（从旧到新）；[max] 为纵轴上限，
+/// 为 null 时按数据自适应（速率类图形用）；
 /// [second]/[secondColor] 可选叠加第二条序列（如上/下行速率）。
 class SeriesGraph extends StatelessWidget {
   const SeriesGraph({
@@ -11,7 +12,7 @@ class SeriesGraph extends StatelessWidget {
     required this.color,
     this.second,
     this.secondColor,
-    this.max = 100,
+    this.max,
     this.fill = true,
     this.grid = true,
     this.hoverIndex,
@@ -22,7 +23,9 @@ class SeriesGraph extends StatelessWidget {
   final Color color;
   final List<double>? second;
   final Color? secondColor;
-  final double max;
+
+  /// 纵轴上限；null = 自适应。
+  final double? max;
   final bool fill;
   final bool grid;
 
@@ -38,8 +41,7 @@ class SeriesGraph extends StatelessWidget {
         if (cb == null) return;
         final box = context.findRenderObject() as RenderBox?;
         if (box == null) return;
-        final x = e.localPosition.dx;
-        cb(indexAt(x, box.size.width));
+        cb(indexAt(e.localPosition.dx, box.size.width));
       },
       onExit: (_) => onHover?.call(null),
       child: CustomPaint(
@@ -62,8 +64,7 @@ class SeriesGraph extends StatelessWidget {
   int? indexAt(double x, double width) {
     final n = data.length;
     if (n == 0 || width <= 0) return null;
-    final i = (x / width * (n - 1)).round().clamp(0, n - 1);
-    return i;
+    return (x / width * (n - 1)).round().clamp(0, n - 1);
   }
 }
 
@@ -83,21 +84,42 @@ class _GraphPainter extends CustomPainter {
   final List<double>? second;
   final Color color;
   final Color secondColor;
-  final double max;
+  final double? max;
   final bool fill;
   final bool grid;
   final int? hoverIndex;
 
+  /// 取尾部不超过像素宽度的采样窗口。
+  List<double> _view(Size size) {
+    final n = data.length;
+    final take = n.clamp(1, size.width.toInt().clamp(1, n));
+    return data.sublist(n - take);
+  }
+
+  double _resolveMax(List<double> view) {
+    final m = max;
+    if (m != null && m > 0) return m;
+    if (view.isEmpty) return 1;
+    var mx = view.first;
+    for (final v in view) {
+      if (v > mx) mx = v;
+    }
+    final scaled = mx * 1.25;
+    return scaled <= 1 ? 1 : scaled;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (grid) _paintGrid(canvas, size);
-    if (data.isEmpty) return;
-    _paintSeries(canvas, size, data, color, primary: true);
+    final view = _view(size);
+    if (view.isEmpty) return;
+    final m = _resolveMax(view);
+    _paintSeries(canvas, size, view, color, m, primary: true);
     final s = second;
     if (s != null && s.isNotEmpty) {
-      _paintSeries(canvas, size, s, secondColor, primary: false);
+      _paintSeries(canvas, size, s.sublist(s.length - view.length.clamp(1, s.length)), secondColor, _resolveMax(s), primary: false);
     }
-    _paintHover(canvas, size);
+    _paintHover(canvas, size, view, m);
   }
 
   void _paintGrid(Canvas canvas, Size size) {
@@ -113,16 +135,14 @@ class _GraphPainter extends CustomPainter {
   void _paintSeries(
     Canvas canvas,
     Size size,
-    List<double> series,
-    Color color, {
+    List<double> view,
+    Color color,
+    double m, {
     required bool primary,
   }) {
-    final n = series.length;
-    // 最多绘制 width 个点，超出取尾部
-    final take = n.clamp(1, size.width.toInt().clamp(1, n));
-    final view = series.sublist(n - take);
+    final take = view.length;
     final step = take == 1 ? 0.0 : size.width / (take - 1);
-    double yOf(double v) => size.height * (1 - (v / max).clamp(0, 1));
+    double yOf(double v) => size.height * (1 - (v / m).clamp(0, 1));
 
     final path = Path()..moveTo(0, yOf(view.first));
     for (var i = 1; i < take; i++) {
@@ -170,11 +190,7 @@ class _GraphPainter extends CustomPainter {
     // 末端亮点
     final lastX = (take - 1) * step;
     final lastY = yOf(view.last);
-    canvas.drawCircle(
-      Offset(lastX, lastY),
-      2.6,
-      Paint()..color = color,
-    );
+    canvas.drawCircle(Offset(lastX, lastY), 2.6, Paint()..color = color);
     canvas.drawCircle(
       Offset(lastX, lastY),
       5.5,
@@ -184,14 +200,13 @@ class _GraphPainter extends CustomPainter {
     );
   }
 
-  void _paintHover(Canvas canvas, Size size) {
+  void _paintHover(Canvas canvas, Size size, List<double> view, double m) {
     final i = hoverIndex;
     final n = data.length;
-    if (i == null || n == 0 || i < 0 || i >= n) return;
-    final take = n.clamp(1, size.width.toInt().clamp(1, n));
-    final view = data.sublist(n - take);
-    final idx = i - (n - take);
-    if (idx < 0 || idx >= take) return;
+    if (i == null || n == 0) return;
+    final idx = i - (n - view.length);
+    if (idx < 0 || idx >= view.length) return;
+    final take = view.length;
     final step = take == 1 ? 0.0 : size.width / (take - 1);
     final x = idx * step;
     canvas.drawLine(
@@ -201,7 +216,7 @@ class _GraphPainter extends CustomPainter {
         ..color = Colors.white.withValues(alpha: 0.25)
         ..strokeWidth = 1,
     );
-    final y = size.height * (1 - (view[idx] / max).clamp(0, 1));
+    final y = size.height * (1 - (view[idx] / m).clamp(0, 1));
     canvas.drawCircle(Offset(x, y), 3.5, Paint()..color = Colors.white);
     canvas.drawCircle(
       Offset(x, y),
@@ -221,7 +236,7 @@ class _GraphPainter extends CustomPainter {
       old.hoverIndex != hoverIndex;
 }
 
-/// 一组小柱状历史图（btop 风格的 per-core 竖条网格）。
+/// btop 风格的每核竖条网格（悬停显示核号/占用/频率）。
 class CoreBars extends StatelessWidget {
   const CoreBars({super.key, required this.values, required this.colorFor, this.tooltipFor});
 
@@ -281,12 +296,7 @@ class _CoreBar extends StatelessWidget {
                 ),
                 borderRadius: BorderRadius.circular(3),
                 boxShadow: frac > 0.02
-                    ? [
-                        BoxShadow(
-                          color: color.withValues(alpha: 0.45),
-                          blurRadius: 6,
-                        ),
-                      ]
+                    ? [BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 6)]
                     : null,
               ),
             ),
@@ -299,11 +309,7 @@ class _CoreBar extends StatelessWidget {
 
 /// 水平分段堆叠条（内存 used/cached/available 等）。
 class StackedBar extends StatelessWidget {
-  const StackedBar({
-    super.key,
-    required this.segments,
-    this.height = 10,
-  });
+  const StackedBar({super.key, required this.segments, this.height = 10});
 
   /// (值, 颜色, 标签) 列表，按总长归一化。
   final List<({double value, Color color, String label})> segments;

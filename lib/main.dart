@@ -1,99 +1,56 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import 'core/metrics/metrics_service.dart';
-import 'core/metrics/models.dart';
+import 'ui/state/app_state.dart';
+import 'ui/theme/app_theme.dart';
+import 'ui/theme/palette.dart';
+import 'ui/views/shell.dart';
 
-/// resmgr 入口。当前为采集层验证界面，正式 UI 见 lib/ui/。
+/// resmgr 入口。
 void main() {
   runApp(const ResmgrApp());
 }
 
-class ResmgrApp extends StatelessWidget {
+class ResmgrApp extends StatefulWidget {
   const ResmgrApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'resmgr',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4FC3F7)),
-        scaffoldBackgroundColor: const Color(0xFF0B0E14),
-      ),
-      home: const HomeView(),
-    );
-  }
+  State<ResmgrApp> createState() => _ResmgrAppState();
 }
 
-class HomeView extends StatefulWidget {
-  const HomeView({super.key});
-
-  @override
-  State<HomeView> createState() => _HomeViewState();
-}
-
-class _HomeViewState extends State<HomeView> {
+class _ResmgrAppState extends State<ResmgrApp> {
   final MetricsService _service = MetricsService();
-  StreamSubscription<Snapshot>? _sub;
-  Snapshot? _snap;
+  late final AppState _state = AppState(_service);
+  final Map<int, ThemeData> _themes = {};
 
   @override
   void initState() {
     super.initState();
-    _sub = _service.stream.listen((s) {
-      if (mounted) setState(() => _snap = s);
-    });
     _service.start();
   }
 
   @override
   void dispose() {
-    _sub?.cancel();
+    _state.dispose();
     _service.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = _snap;
-    return Scaffold(
-      appBar: AppBar(title: const Text('resmgr · 采集验证')),
-      body: s == null
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _kv(s.info),
-                const Divider(),
-                _kv(s.cpu),
-                const Divider(),
-                _kv(s.mem),
-                const Divider(),
-                for (final d in s.disks) _kv(d),
-                const Divider(),
-                for (final n in s.nets) _kv(n),
-                const Divider(),
-                for (final g in s.gpus) _kv(g),
-                const Divider(),
-                Text('进程数: ${s.procs.length}', style: Theme.of(context).textTheme.titleMedium),
-                for (final p in (s.procs.toList()..sort((a, b) => b.cpuPct.compareTo(a.cpuPct))).take(12))
-                  _kv(p),
-              ],
-            ),
-    );
-  }
-
-  Widget _kv(Object? o) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Text(
-        o?.toString() ?? 'null',
-        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-      ),
+    return ListenableBuilder(
+      listenable: _state,
+      builder: (context, _) {
+        final index = _state.paletteIndex.clamp(0, ResmgrPalette.all.length - 1);
+        // 缓存 ThemeData，避免每秒快照重建主题引起隐式动画抖动
+        final theme = _themes.putIfAbsent(index, () => buildTheme(ResmgrPalette.all[index]));
+        return MaterialApp(
+          title: 'resmgr',
+          debugShowCheckedModeBanner: false,
+          theme: theme,
+          home: ResmgrShell(state: _state),
+        );
+      },
     );
   }
 }
