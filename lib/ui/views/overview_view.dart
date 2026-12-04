@@ -44,28 +44,33 @@ class OverviewView extends StatelessWidget {
       for (var i = 0; i < boxes.length; i++)
         _Enter(delay: Duration(milliseconds: 60 * i), child: boxes[i]),
     ];
-    final rows = <Widget>[];
-    for (var i = 0; i < entered.length; i += 2) {
-      rows.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: entered[i]),
-              if (i + 1 < entered.length) ...[
-                const _Gap(),
-                Expanded(child: entered[i + 1]),
-              ],
-            ],
-          ),
-        ),
-      );
-    }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      child: Column(children: rows),
+    // 窄窗（<980px）自动单列，保证盒内图形可读
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth < 980 ? 1 : 2;
+        final rows = <Widget>[];
+        for (var i = 0; i < entered.length; i += cols) {
+          rows.add(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: entered[i]),
+                  if (cols == 2 && i + 1 < entered.length) ...[
+                    const _Gap(),
+                    Expanded(child: entered[i + 1]),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+          child: Column(children: rows),
+        );
+      },
     );
   }
 }
