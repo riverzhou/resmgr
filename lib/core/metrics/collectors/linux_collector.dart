@@ -13,6 +13,7 @@ class LinuxCollector implements ResourceCollector {
   Map<String, List<int>> _prevDisk = const {};
   Map<String, List<int>> _prevNet = const {};
   Map<int, List<int>> _prevProc = const {};
+  Map<int, List<int>> _prevProcIo = const {};
   DateTime _prevProcTime = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _prevNetTime = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, int> _netDownTotal = {};
@@ -363,6 +364,7 @@ class LinuxCollector implements ResourceCollector {
     final cmds = <int, String>{};
     final rss = <int, int>{};
     final threads = <int, int>{};
+    final io = <int, List<int>>{};
 
     final passwd = _passwd ??= await _loadPasswd();
     final procDir = Directory('/proc');
@@ -398,6 +400,19 @@ class LinuxCollector implements ResourceCollector {
         if (cmd != null) {
           cmds[pid] = cmd.replaceAll('\x00', ' ').trim();
         }
+        // /proc/[pid]/io: read_bytes / write_bytes（真实存储字节）
+        final ioTxt = await _read('${ent.path}/io');
+        if (ioTxt != null) {
+          int r = 0, w = 0;
+          for (final l in ioTxt.split('\n')) {
+            if (l.startsWith('read_bytes:')) {
+              r = int.tryParse(l.substring(12).trim()) ?? 0;
+            } else if (l.startsWith('write_bytes:')) {
+              w = int.tryParse(l.substring(13).trim()) ?? 0;
+            }
+          }
+          io[pid] = [r, w];
+        }
       }
     } catch (_) {}
 
@@ -411,6 +426,15 @@ class LinuxCollector implements ResourceCollector {
         cpuPct = ((ticks - p[0] - p[1]) / _clkTck / dt * 100).clamp(0, 100000);
       }
       final r = rss[e.key];
+      final pio = _prevProcIo[e.key];
+      final cio = io[e.key];
+      double? dRead, dWrite;
+      if (pio != null && cio != null && dt > 0) {
+        dRead = (cio[0] - pio[0]) / dt;
+        dWrite = (cio[1] - pio[1]) / dt;
+        if (dRead < 0) dRead = 0;
+        if (dWrite < 0) dWrite = 0;
+      }
       list.add(ProcStat(
         pid: e.key,
         ppid: ppids[e.key] ?? 0,
@@ -421,9 +445,12 @@ class LinuxCollector implements ResourceCollector {
         rssBytes: r == null || r == 0 ? null : r,
         memPct: _totalMemMiB == 0 || r == null ? null : r / 1024 / 1024 / _totalMemMiB * 100,
         threads: threads[e.key] == null || threads[e.key] == 0 ? null : threads[e.key],
+        diskReadBps: dRead,
+        diskWriteBps: dWrite,
       ));
     }
     _prevProc = cur;
+    _prevProcIo = io;
     _prevProcTime = now;
     return list;
   }

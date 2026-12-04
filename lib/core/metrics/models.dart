@@ -162,6 +162,8 @@ class ProcStat {
     this.rssBytes,
     this.memPct,
     this.threads,
+    this.diskReadBps,
+    this.diskWriteBps,
   });
 
   final int pid;
@@ -173,6 +175,10 @@ class ProcStat {
   final int? rssBytes;
   final double? memPct;
   final int? threads;
+
+  /// 每进程存储读写速率（Linux /proc/[pid]/io；其他平台为 null）。
+  final double? diskReadBps;
+  final double? diskWriteBps;
 
   @override
   String toString() =>

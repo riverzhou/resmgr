@@ -37,6 +37,8 @@ class _ProcessesViewState extends State<ProcessesView> {
 
     final filtered = _applyFilter(procs, widget.state.processFilter);
     final rows = widget.state.treeMode ? _flattenTree(filtered) : _sorted(filtered);
+    // 磁盘 I/O 列仅在平台可采集时出现（Linux /proc/[pid]/io）
+    final hasDisk = procs.any((p) => p.diskReadBps != null || p.diskWriteBps != null);
 
     return Column(
       children: [
@@ -44,7 +46,7 @@ class _ProcessesViewState extends State<ProcessesView> {
         Expanded(
           child: Column(
             children: [
-              _HeaderRow(palette: p, state: widget.state),
+              _HeaderRow(palette: p, state: widget.state, hasDisk: hasDisk),
               const Divider(height: 1),
               Expanded(
                 child: ListView.builder(
@@ -54,6 +56,7 @@ class _ProcessesViewState extends State<ProcessesView> {
                     palette: p,
                     state: widget.state,
                     row: rows[i],
+                    hasDisk: hasDisk,
                   ),
                 ),
               ),
@@ -246,10 +249,11 @@ class _ToolButton extends StatelessWidget {
 }
 
 class _HeaderRow extends StatelessWidget {
-  const _HeaderRow({required this.palette, required this.state});
+  const _HeaderRow({required this.palette, required this.state, required this.hasDisk});
 
   final ResmgrPalette palette;
   final AppState state;
+  final bool hasDisk;
 
   @override
   Widget build(BuildContext context) {
@@ -265,6 +269,7 @@ class _HeaderRow extends StatelessWidget {
             _hcell(3, '内存', 110),
             _hcell(-1, '工作集', 84),
             _hcell(-1, '线程', 52),
+            if (hasDisk) _hcell(-1, '磁盘 I/O', 150),
             _hcell(4, '用户', 130),
             _hcell(-1, '命令行', 0, flex: 4),
           ],
@@ -307,11 +312,17 @@ class _HeaderRow extends StatelessWidget {
 }
 
 class _ProcessRow extends StatelessWidget {
-  const _ProcessRow({required this.palette, required this.state, required this.row});
+  const _ProcessRow({
+    required this.palette,
+    required this.state,
+    required this.row,
+    required this.hasDisk,
+  });
 
   final ResmgrPalette palette;
   final AppState state;
   final _ProcRow row;
+  final bool hasDisk;
 
   @override
   Widget build(BuildContext context) {
@@ -420,6 +431,18 @@ class _ProcessRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
+              if (hasDisk)
+                SizedBox(
+                  width: 150,
+                  child: Text(
+                    pr.diskReadBps == null
+                        ? '-'
+                        : '↓${formatBps(pr.diskReadBps!)} ↑${formatBps(pr.diskWriteBps ?? 0)}',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, fontFamily: 'monospace', color: palette.textDim),
+                  ),
+                ),
+              if (hasDisk) const SizedBox(width: 8),
               SizedBox(
                 width: 130,
                 child: Text(

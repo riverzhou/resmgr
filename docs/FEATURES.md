@@ -62,5 +62,6 @@
 | GPU 占用/显存 | ✔ PDH | ✔ sysfs/nvidia-smi | △ 名称/显存 |
 | 进程列表/树/kill | ✔ | ✔ /proc | ✔ ps |
 | 用户名列 | ✔ tasklist | ✔ /proc | ✔ ps |
+| 每进程磁盘 I/O | ✖ | ✔ /proc/[pid]/io | ✖ |
 
 ✔=v1 实现 △=尽力/后续 ✖=暂不支持（UI 优雅隐藏）
