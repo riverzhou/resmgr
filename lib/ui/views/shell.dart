@@ -6,6 +6,7 @@ import '../state/app_state.dart';
 import '../theme/palette.dart';
 import '../util/format.dart';
 import 'overview_view.dart';
+import 'processes_view.dart';
 
 /// 应用外壳：顶栏（时钟/暂停/主题）、页签导航、内容区、底部状态栏。
 class ResmgrShell extends StatefulWidget {
@@ -61,7 +62,7 @@ class _ResmgrShellState extends State<ResmgrShell> {
               switchInCurve: Curves.easeOut,
               child: switch (state.viewIndex) {
                 1 => const _Placeholder(key: ValueKey(1), label: '性能视图（M5）'),
-                2 => const _Placeholder(key: ValueKey(2), label: '进程视图（M4）'),
+                2 => ProcessesView(key: const ValueKey(2), state: state),
                 3 => const _Placeholder(key: ValueKey(3), label: '设置视图（M6）'),
                 _ => OverviewView(key: const ValueKey(0), state: state),
               },
