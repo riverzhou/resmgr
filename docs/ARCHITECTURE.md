@@ -1,0 +1,62 @@
+# resmgr 架构设计
+
+## 目标
+
+用**纯 Flutter（Dart）**实现超越 btop 的跨平台（Windows / macOS / Linux）资源与任务管理器。
+约束（见 [agents.md](../agents.md)）：
+
+- 不写原生平台通道 / 插件原生代码；
+- 系统指标采集只用 `dart:io`：伪文件（/proc、/sys）、标准系统工具（top / ps / iostat / df /
+  netstat / sysctl / powershell Get-Counter / Get-CimInstance / nvidia-smi 兜底）；
+- 图形全部自绘（CustomPainter），不依赖图表库；
+- 交互鼠标优先：btop 的键盘操作全部映射为点击 / 悬停 / 右键菜单 / 滚轮；
+  参考 Windows 任务管理器与 macOS 活动监视器的列排序、右键、工具栏交互。
+
+## 分层
+
+```
+lib/
+  main.dart                  入口
+  core/
+    util/shell.dart          外部命令执行封装（失败返回 null）
+    metrics/
+      models.dart            不可变快照模型（CpuStat/MemStat/DiskStat/NetStat/GpuStat/ProcStat/...）
+      collector.dart         ResourceCollector 接口 + 平台工厂 createCollector()
+      metrics_service.dart   采样循环：快组(1s) / 进程组(3s)，广播流，失败保留旧值
+      collectors/
+        windows_collector.dart   PowerShell（PDH 计数器 / CIM / Get-Volume / tasklist）+ nvidia-smi 兜底
+        linux_collector.dart     /proc /sys 伪文件 + df
+        macos_collector.dart     sysctl / vm_stat / top / iostat / netstat / ps / system_profiler
+    ui/  (后续)
+      theme/    主题与强调色（持久化到用户目录 JSON，纯 dart:io）
+      widgets/  自绘图形：渐变面积图、每核仪表、迷你占用条、盒壳、十字线悬停读数
+      views/    总览(盒网格) / 性能(分资源详情) / 进程(表+树) / 设置
+      state/    AppState（设置、暂停、页签、历史缓冲）
+```
+
+## 关键设计
+
+1. **快照流**：`MetricsService` 以广播流推送 `Snapshot`；UI 订阅并自行维护历史环形缓冲
+   （每序列最近 N 点），服务层无状态历史，便于测试与重放。
+2. **差分在采集器内**：速率 / 百分比需要前后两次采样差分，状态保存在各 collector 内部；
+   首次采样返回 0 而非抛错。
+3. **优雅降级**：任何平台不支持的指标为 `null`（如 macOS v1 每核占用、Windows 磁盘温度），
+   UI 按"隐藏该行/该曲线"处理，绝不显示假数据。
+4. **GPU**：Windows 用 PDH `GPU Engine` / `GPU Adapter Memory` 计数器解析每引擎（3D/Copy/
+   VideoEncode/VideoDecode）与独占显存；NVIDIA 环境用 nvidia-smi 补温度/功耗；
+   Linux 用 sysfs `gpu_busy_percent` / VRAM 文件；macOS v1 仅名称/显存。
+5. **进程 CPU%** 统一为"单核基准"（可 >100），与 btop / 活动监视器一致；
+   Windows 由 `Get-Process.CPU`（累计秒）两次采样差分得到。
+6. **设置持久化**：`~/.config/resmgr| %APPDATA%/resmgr` 下 JSON，纯 dart:io 读写，不引入插件。
+
+## 里程碑
+
+- M0 ✅ 仓库初始化、文档、参考截图
+- M1 ✅ 采集层（三平台 collector + 服务 + 单测；Windows 已实机验证：
+  CPU/频率/GPU 引擎/显存/温度/进程用户与差分均正确）
+- M2 ⏳ 自绘图形组件库（渐变面积图、每核仪表、盒壳、迷你条）
+- M3 ⏳ 总览页（btop 盒网格，鼠标交互）
+- M4 ⏳ 进程页（排序/搜索/树/右键结束进程）
+- M5 ⏳ 性能页（分资源大图 + GPU 引擎）
+- M6 ⏳ 设置页 / 主题 / 持久化 / 打磨
+- M7 ⏳ 三端构建验证与发布
