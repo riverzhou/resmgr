@@ -1,289 +1,377 @@
-import 'dart:convert';
+import 'dart:async';
+import 'dart:io';
 
+import '../../util/shell.dart';
 import '../collector.dart';
 import '../models.dart';
-import '../../util/shell.dart';
+import 'win_proc_snapshot.dart';
+import 'win_sys.dart';
 
-/// Windows 采集器：PowerShell（Get-Counter / Get-CimInstance / Get-Volume）
-/// 与 nvidia-smi（可选）。不写任何原生代码。
+/// Windows 采集器：纯 FFI / dart:io —— PDH 计数器（pdh.dll 英文计数器名 +
+/// PdhEnumObjectItemsW 实例枚举，中文系统无本地化问题）、KERNEL32 进程快照、
+/// GetProcessTimes/GetProcessMemoryInfo/TokenUser、注册表/版本/电源/内存/卷。
+/// nvidia-smi（可选）补齐 GPU 温度/功耗/显存等字段。**全程无 PowerShell。**
 class WindowsCollector implements ResourceCollector {
   final Shell _shell = const Shell();
 
-  int? _baseClockMhz;
   int _logicalCores = 1;
   int _totalMemMiB = 0;
+  double? _lastFreq;
+  bool _freqProbed = false;
 
   // 差分状态
   Map<int, double> _prevProcCpu = const {};
   DateTime _prevProcTime = DateTime.fromMillisecondsSinceEpoch(0);
-  final Map<String, int> _netDownTotal = {};
-  final Map<String, int> _netUpTotal = {};
+  final Map<String, int> _netPrevIn = {};
+  final Map<String, int> _netTotalDown = {};
+  final Map<String, int> _netTotalUp = {};
   DateTime _prevNetTime = DateTime.fromMillisecondsSinceEpoch(0);
 
-  Future<Object?> _ps(String script) async {
-    final out = await _shell.run(
-      'powershell',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      timeout: const Duration(seconds: 20),
-    );
-    if (out == null || out.trim().isEmpty) return null;
-    try {
-      return jsonDecode(out.trim());
-    } catch (_) {
-      return null;
+  // ---- 合并速率快照：单飞 + 短缓存（同一轮询周期内各源共享一次采样）----
+
+  Future<PdhRate>? _rateInFlight;
+  PdhRate? _rateCache;
+  DateTime? _rateAt;
+
+  Future<PdhRate> _rateCounters() {
+    final now = DateTime.now();
+    final cached = _rateCache;
+    if (cached != null &&
+        _rateAt != null &&
+        now.difference(_rateAt!) < const Duration(milliseconds: 600)) {
+      return Future.value(cached);
     }
+    // 单飞：同一时刻只发一次采样，各源共享。whenComplete 确保失败时也
+    // 复位在飞标记（否则一次瞬时失败会让该源永久坏掉）。
+    return _rateInFlight ??= _fetchRate()
+        .then((v) {
+          _rateCache = v;
+          _rateAt = DateTime.now();
+          return v;
+        })
+        .whenComplete(() => _rateInFlight = null);
   }
 
-  Map<String, dynamic>? _asMap(Object? o) => o is Map<String, dynamic> ? o : null;
-  List<dynamic> _asList(Object? o) => o is List ? o : const [];
-
-  static double _d(dynamic v) {
-    if (v == null) return 0;
-    if (v is num) return v.toDouble();
-    return double.tryParse(v.toString()) ?? 0;
+  Future<PdhRate> _fetchRate() async {
+    final r = await pdhFetchRates(logicalCores: _logicalCores);
+    if (r == null) throw StateError('rate counters unavailable');
+    return r;
   }
-
-  static int _i(dynamic v) => _d(v).round();
 
   @override
   Future<SystemInfo> info() async {
-    final data = await _ps(r'''
-$os=Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue;
-$cpu=Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1;
-$gpu=@(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { $_.Name });
-@{os=$os.Caption;host=$env:COMPUTERNAME;cpu=$cpu.Name;cores=$cpu.NumberOfCores;log=$cpu.NumberOfLogicalProcessors;max=$cpu.MaxClockSpeed;boot=$os.LastBootUpTime.ToString('o');gpu=$gpu}|ConvertTo-Json -Compress -Depth 3
-''');
-    final map = _asMap(data);
-    _baseClockMhz = _i(map?['max']) == 0 ? null : _i(map?['max']);
-    final log = _i(map?['log']);
-    if (log > 0) _logicalCores = log;
+    final s = winSysInfo();
+    if (s != null && s.logicalCores > 0) _logicalCores = s.logicalCores;
+    final names = <String>[];
+    // GPU 名：nvidia-smi（原生 exe；非 NVIDIA 机器返回空）。
+    final nv = await _shell.run('nvidia-smi', [
+      '--query-gpu=name',
+      '--format=csv,noheader,nounits',
+    ]);
+    if (nv != null) {
+      for (final line in nv.split('\n')) {
+        final t = line.trim();
+        if (t.isNotEmpty) names.add(t);
+      }
+    }
     DateTime? boot;
-    final bootStr = map?['boot'] as String?;
-    if (bootStr != null) boot = DateTime.tryParse(bootStr);
+    if (s != null && s.uptimeMs > 0) {
+      boot = DateTime.now().subtract(Duration(milliseconds: s.uptimeMs));
+    }
     return SystemInfo(
-      osName: (map?['os'] as String?) ?? 'Windows',
-      hostname: (map?['host'] as String?) ?? '',
-      cpuName: (map?['cpu'] as String?) ?? 'CPU',
+      osName: s?.osName ?? 'Windows',
+      hostname: Platform.localHostname,
+      cpuName: s?.cpuName ?? 'CPU',
       logicalCores: _logicalCores,
-      physicalCores: _i(map?['cores']) == 0 ? null : _i(map?['cores']),
-      gpuNames: _asList(map?['gpu']).map((e) => e.toString()).toList(),
+      physicalCores: s?.physicalCores,
+      gpuNames: names,
       bootTime: boot,
     );
   }
 
   @override
   Future<CpuStat> cpu() async {
-    final data = await _ps(r'''
-$c=Get-Counter -Counter @('\Processor(_Total)\% Processor Time','\Processor(*)\% Processor Time') -SampleInterval 1 -MaxSamples 2 -ErrorAction SilentlyContinue | Select-Object -Last 1;
-$f=Get-Counter -Counter '\Processor Information(_Total)\% Processor Performance' -SampleInterval 1 -MaxSamples 2 -ErrorAction SilentlyContinue | Select-Object -Last 1;
-$t=@();
-try { $t=@(Get-CimInstance -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | ForEach-Object { $_.CurrentTemperature }) } catch {}
-@{cpu=@($c.CounterSamples|Select-Object InstanceName,CookedValue);perf=@($f.CounterSamples|Select-Object CookedValue);temp=$t}|ConvertTo-Json -Compress -Depth 4
-''');
-    final map = _asMap(data);
-    if (map == null) throw StateError('cpu counters unavailable');
-    final samples = _asList(map['cpu']).map((e) => e as Map<String, dynamic>).toList();
-    double total = 0;
-    final byIndex = <int, CoreStat>{};
-    for (final s in samples) {
-      final name = s['InstanceName'] as String? ?? '';
-      // 中文系统上实例名为小写 "_total"
-      if (name.toLowerCase() == '_total') {
-        total = _d(s['CookedValue']);
-        continue;
-      }
-      final n = int.tryParse(name);
-      if (n != null) byIndex[n] = CoreStat(usage: _d(s['CookedValue']));
+    if (!_freqProbed) {
+      _freqProbed = true;
+      final f = winSysInfo()?.freqMhz;
+      _lastFreq = f != null && f > 0 ? f.toDouble() : null;
     }
+    final rate = await _rateCounters();
     final coresInOrder = <CoreStat>[
-      for (var i = 0; i < byIndex.length; i++)
-        byIndex[i] ?? CoreStat(usage: 0),
+      for (var i = 0; i < rate.cpuByIndex.length; i++)
+        CoreStat(usage: rate.cpuByIndex[i] ?? 0),
     ];
-    final perfList = _asList(map['perf']);
-    double? freq;
-    if (perfList.isNotEmpty && _baseClockMhz != null) {
-      freq = _baseClockMhz! * _d((perfList.first as Map)['CookedValue']) / 100.0;
-    }
-    double? temp;
-    final tempList = _asList(map['temp']);
-    if (tempList.isNotEmpty) {
-      final c = _d(tempList.first) / 10.0 - 273.15;
-      if (c > 0 && c < 150) temp = c;
-    }
     return CpuStat(
-      usage: total,
+      usage: rate.cpuTotal,
       cores: coresInOrder,
       logicalCores: _logicalCores,
-      freqMhz: freq,
-      tempC: temp,
+      freqMhz: _lastFreq,
     );
   }
 
   @override
   Future<MemStat> mem() async {
-    final data = await _ps(r'''
-$os=Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue;
-$pf=@(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue | Select-Object AllocatedBaseSize,CurrentUsage);
-@{tot=$os.TotalVisibleMemorySize;free=$os.FreePhysicalMemory;pf=$pf}|ConvertTo-Json -Compress -Depth 3
-''');
-    final map = _asMap(data);
-    if (map == null) throw StateError('mem unavailable');
-    final totMiB = _i(map['tot']) ~/ 1024;
-    final freeMiB = _i(map['free']) ~/ 1024;
-    _totalMemMiB = totMiB;
-    int? swapTotal;
-    int? swapUsed;
-    final pf = _asList(map['pf']);
-    if (pf.isNotEmpty) {
-      var t = 0, u = 0;
-      for (final e in pf) {
-        final m = e as Map<String, dynamic>;
-        t += _i(m['AllocatedBaseSize']);
-        u += _i(m['CurrentUsage']);
-      }
-      swapTotal = t;
-      swapUsed = u;
-    }
+    final m = winMemoryStatus();
+    if (m == null) throw StateError('mem unavailable');
+    _totalMemMiB = m.totalMiB;
     return MemStat(
-      totalMiB: totMiB,
-      usedMiB: totMiB - freeMiB,
-      availableMiB: freeMiB,
-      swapTotalMiB: swapTotal,
-      swapUsedMiB: swapUsed,
+      totalMiB: m.totalMiB,
+      usedMiB: m.totalMiB - m.freeMiB,
+      availableMiB: m.freeMiB,
+      swapTotalMiB: null,
+      swapUsedMiB: null,
     );
+  }
+
+  // 磁盘速率/型号：缓存即时读 + 后台单飞刷新（typeperf/wmic 进程不阻塞
+  // 1s 轮询节奏）。
+  Map<String, (double, double)> _diskRateLatest = const {};
+  bool _diskRatesBusy = false;
+  Future<Map<String, (double, double)>> _diskRatesCached() {
+    if (!_diskRatesBusy) {
+      _diskRatesBusy = true;
+      unawaited(
+        _diskRates()
+            .then((v) => _diskRateLatest = v)
+            .whenComplete(() => _diskRatesBusy = false),
+      );
+    }
+    return Future.value(_diskRateLatest);
+  }
+
+  Map<String, String> _modelsLatest = const {};
+  bool _modelsBusy = false;
+  Future<Map<String, String>> _diskModelsCached() {
+    if (!_modelsBusy) {
+      _modelsBusy = true;
+      unawaited(
+        _diskModels()
+            .then((v) => _modelsLatest = v)
+            .whenComplete(() => _modelsBusy = false),
+      );
+    }
+    return Future.value(_modelsLatest);
   }
 
   @override
   Future<List<DiskStat>> disks() async {
-    final data = await _ps(r'''
-$d=Get-Counter -Counter @('\LogicalDisk(*)\Disk Read Bytes/sec','\LogicalDisk(*)\Disk Write Bytes/sec') -SampleInterval 1 -MaxSamples 2 -ErrorAction SilentlyContinue | Select-Object -Last 1;
-$v=@(Get-Volume -ErrorAction SilentlyContinue | Select-Object DriveLetter,Size,SizeRemaining);
-$p=@(Get-Partition -ErrorAction SilentlyContinue | Select-Object DiskNumber,DriveLetter);
-$m=@(Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue | Select-Object Model,DeviceID);
-@{io=@($d.CounterSamples|Select-Object InstanceName,CookedValue);vol=$v;part=$p;disk=$m}|ConvertTo-Json -Compress -Depth 4
-''');
-    final map = _asMap(data);
-    if (map == null) return const [];
-    // 卷字母 -> IO（用 PathName 区分读/写方向）
-    final read = <String, double>{};
-    final write = <String, double>{};
-    for (final e in _asList(map['io'])) {
-      final m = e as Map<String, dynamic>;
-      final inst = (m['InstanceName'] as String? ?? '');
-      final path = m['PathName'] as String? ?? '';
-      if (inst.endsWith(':')) {
-        final letter = inst.substring(0, inst.length - 1);
-        if (path.contains('Read')) {
-          read[letter] = _d(m['CookedValue']);
-        } else {
-          write[letter] = _d(m['CookedValue']);
-        }
-      }
-    }
-    // 卷字母 -> 物理盘号
-    final letterToDisk = <String, int>{};
-    for (final e in _asList(map['part'])) {
-      final m = e as Map<String, dynamic>;
-      final letter = m['DriveLetter'] as String?;
-      final num = m['DiskNumber'];
-      if (letter != null && num != null) letterToDisk[letter] = _i(num);
-    }
-    // 盘号 -> 型号
-    final modelByDisk = <int, String>{};
-    for (final e in _asList(map['disk'])) {
-      final m = e as Map<String, dynamic>;
-      final dev = (m['DeviceID'] as String? ?? '');
-      final n = int.tryParse(dev.replaceAll(RegExp(r'\D'), ''));
-      if (n != null) modelByDisk[n] = (m['Model'] as String?)?.trim() ?? '';
-    }
-    // 按物理盘聚合卷
-    final agg = <int, DiskStat>{};
-    final volRead = <String, double>{};
-    final volWrite = <String, double>{};
-    final volSize = <String, int>{};
-    final volFree = <String, int>{};
-    for (final e in _asList(map['vol'])) {
-      final m = e as Map<String, dynamic>;
-      final letter = m['DriveLetter'] as String?;
-      final size = _i(m['Size']);
-      if (letter == null || size <= 0) continue;
-      volSize[letter] = size;
-      volFree[letter] = _i(m['SizeRemaining']);
-      volRead[letter] = read[letter] ?? 0;
-      volWrite[letter] = write[letter] ?? 0;
-      final disk = letterToDisk[letter] ?? -1;
-      final cur = agg[disk];
-      agg[disk] = DiskStat(
-        id: 'disk$disk',
-        name: modelByDisk[disk]?.isNotEmpty == true ? modelByDisk[disk]! : 'Disk $disk',
-        readBps: (cur?.readBps ?? 0) + (volRead[letter] ?? 0),
-        writeBps: (cur?.writeBps ?? 0) + (volWrite[letter] ?? 0),
-        model: modelByDisk[disk],
-        sizeBytes: (cur?.sizeBytes ?? 0) + size,
-        freeBytes: (cur?.freeBytes ?? 0) + (volFree[letter] ?? 0),
+    // 容量/空闲来自 GetDiskFreeSpaceExW；速率来自 typeperf（原生 exe，
+    // 约 2s 单飞缓存；PDH 的 LogicalDisk 计数器在部分进程里不可用）。
+    final rates = await _diskRatesCached();
+    final models = await _diskModelsCached();
+    final list = <DiskStat>[];
+    for (final v in winVolumes()) {
+      final r = rates[v.letter];
+      list.add(
+        DiskStat(
+          id: 'disk${v.letter}',
+          name: '${v.letter}:',
+          model: models[v.letter],
+          readBps: r?.$1 ?? 0,
+          writeBps: r?.$2 ?? 0,
+          sizeBytes: v.size,
+          freeBytes: v.free,
+        ),
       );
     }
-    final list = agg.values.toList()..sort((a, b) => a.id.compareTo(b.id));
+    list.sort((a, b) => a.id.compareTo(b.id));
     return list;
+  }
+
+  // 上行速率保持表（wmic 未刷新的间隙沿用）。
+  final Map<String, double> _netLastUp = {};
+
+  // NET 速率：wmic 性能类，1s 缓存 + 单飞（上行刷新源）。
+  Map<String, (double, double)>? _netRateCache;
+  DateTime? _netRateAt;
+  bool _netRatesBusy = false;
+
+  Future<Map<String, (double, double)>> _netRates() async {
+    final now = DateTime.now();
+    if (_netRateCache != null &&
+        _netRateAt != null &&
+        now.difference(_netRateAt!) < const Duration(seconds: 1)) {
+      return _netRateCache!;
+    }
+    if (_netRatesBusy) return _netRateCache ?? const {};
+    _netRatesBusy = true;
+    {
+      try {
+        final res = await _shell.runResult('wmic', [
+          'path',
+          'Win32_PerfFormattedData_Tcpip_NetworkInterface',
+          'get',
+          'Name,BytesReceivedPersec,BytesSentPersec',
+          '/format:csv',
+        ]);
+        if (res != null && res.exitCode == 0) {
+          // wmic csv 首行可能为空行；取第一个非空行作表头。
+          final lines = (res.stdout as String)
+              .split(String.fromCharCode(10))
+              .where((l) => l.trim().isNotEmpty)
+              .toList();
+          if (lines.isNotEmpty) {
+            final header = lines.first.trim().split(',');
+            final ni = header.indexOf('Name');
+            final ri = header.indexOf('BytesReceivedPersec');
+            final si = header.indexOf('BytesSentPersec');
+            if (ni >= 0 && ri >= 0 && si >= 0) {
+              final map = <String, (double, double)>{};
+              for (final l in lines.skip(1)) {
+                final f = l.trim().split(',');
+                if (f.length != header.length) continue;
+                final r = double.tryParse(f[ri]);
+                final sn = double.tryParse(f[si]);
+                if (r == null || sn == null) continue;
+                // wmic csv 会把括号转成方括号（Intel[R] ...）：还原后
+                // 与网卡硬件名（devName）对齐做键。
+                map[f[ni].replaceAll('[', '(').replaceAll(']', ')')] = (r, sn);
+              }
+              if (map.isNotEmpty) {
+                _netRateCache = map;
+                _netRateAt = DateTime.now();
+              }
+            }
+          }
+        }
+      } catch (_) {
+        // 保留旧缓存。
+      }
+    }
+    _netRatesBusy = false;
+    return _netRateCache ?? const {};
+  }
+
+  // 物理盘型号：60s 缓存（IOCTL 链，毫秒级但无需频繁读）。
+  Map<String, String>? _modelsCache;
+  DateTime? _modelsAt;
+
+  Future<Map<String, String>> _diskModels() async {
+    final now = DateTime.now();
+    if (_modelsCache != null &&
+        _modelsAt != null &&
+        now.difference(_modelsAt!) < const Duration(seconds: 60)) {
+      return _modelsCache!;
+    }
+    final m = await winDiskModels();
+    _modelsCache = m;
+    _modelsAt = now;
+    return m;
+  }
+
+  // typeperf 速率：单飞 + 短缓存。
+  Future<Map<String, (double, double)>>? _diskInFlight;
+  Map<String, (double, double)> _diskCache = const {};
+  DateTime? _diskAt;
+
+  Future<Map<String, (double, double)>> _diskRates() {
+    final now = DateTime.now();
+    if (_diskAt != null &&
+        now.difference(_diskAt!) < const Duration(milliseconds: 2500)) {
+      return Future.value(_diskCache);
+    }
+    return _diskInFlight ??= typeperfDiskRates()
+        .then((v) {
+          // 采样偶发失败（系统 PDH 状态不稳）时保留上一次好值。
+          if (v.isNotEmpty) _diskCache = v;
+          _diskAt = DateTime.now();
+          return _diskCache;
+        })
+        .whenComplete(() => _diskInFlight = null);
   }
 
   @override
   Future<List<NetStat>> nets() async {
-    final data = await _ps(r'''
-$n=Get-Counter -Counter @('\Network Interface(*)\Bytes Received/sec','\Network Interface(*)\Bytes Sent/sec') -SampleInterval 1 -MaxSamples 2 -ErrorAction SilentlyContinue | Select-Object -Last 1;
-@{io=@($n.CounterSamples|Select-Object InstanceName,CookedValue)}|ConvertTo-Json -Compress -Depth 3
-''');
-    final map = _asMap(data);
-    if (map == null) return const [];
+    // 纯 FFI：GetIfEntry 字节计数差分（PDH 实例枚举在本机不可用）。
+    await winConnectedGuids();
+    final stats = winNetStats();
+    if (stats.isEmpty) return const [];
     final now = DateTime.now();
     final dt = _prevNetTime.millisecondsSinceEpoch == 0
         ? 0.0
         : now.difference(_prevNetTime).inMilliseconds / 1000.0;
-    final down = <String, double>{};
-    final up = <String, double>{};
-    for (final e in _asList(map['io'])) {
-      final m = e as Map<String, dynamic>;
-      final inst = m['InstanceName'] as String? ?? '';
-      if (inst.toLowerCase().contains('loopback')) continue;
-      final v = _d(m['CookedValue']);
-      final path = m['PathName'] as String? ?? '';
-      if (path.contains('Received')) {
-        down[inst] = v;
-      } else {
-        up[inst] = v;
-      }
-    }
-    final ifaces = {...down.keys, ...up.keys}.toList()..sort();
+    // 速率源：wmic 性能计数（收发双向，与任务管理器同源）。本机 MIB
+    // 的 OutOctets 不随流量变化，仅 InOctets 可用于 Σ/兜底。
+    // 速率缓存即时读 + 后台单飞刷新：tick 路径不等待 wmic 进程，
+    // 保证 1s 轮询节奏均衡（值按 wmic 自身节奏更新）。
+    final rates = _netRateCache ?? const {};
+    unawaited(_netRates());
     final result = <NetStat>[];
-    for (final iface in ifaces) {
-      final d = down[iface] ?? 0;
-      final u = up[iface] ?? 0;
-      if (_prevNetTime.millisecondsSinceEpoch != 0 && dt > 0) {
-        _netDownTotal[iface] = (_netDownTotal[iface] ?? 0) + (d * dt).round();
-        _netUpTotal[iface] = (_netUpTotal[iface] ?? 0) + (u * dt).round();
+    for (final s in stats) {
+      double down = 0;
+      double up = 0;
+      // 首见网卡：Σ 下行以开机以来的 MIB 计数为底，空闲也有数据。
+      if (!_netPrevIn.containsKey(s.iface)) {
+        _netTotalDown[s.iface] = s.inOctets;
       }
-      result.add(NetStat(
-        iface: iface,
-        downBps: d,
-        upBps: u,
-        totalDownBytes: _netDownTotal[iface],
-        totalUpBytes: _netUpTotal[iface],
-      ));
+      // 下行：MIB InOctets 逐 tick 差值（FFI 即时，1s 粒度，与 CPU 同频）。
+      if (dt > 0) {
+        final pi = _netPrevIn[s.iface];
+        if (pi != null) {
+          final dIn = s.inOctets - pi;
+          if (dIn >= 0) {
+            down = dIn / dt;
+            _netTotalDown[s.iface] = (_netTotalDown[s.iface] ?? 0) + dIn;
+          }
+        }
+      }
+      // 上行：wmic 性能计数为准（MIB OutOctets 本机不变化）；wmic 未刷新
+      // 的间隙保持上一次速率（窗口仍逐 tick 左移），Σ 按保持值累计。
+      final r = s.devName.isEmpty ? null : rates[s.devName];
+      if (r != null) {
+        _netLastUp[s.iface] = r.$2;
+        up = r.$2;
+      } else {
+        up = _netLastUp[s.iface] ?? 0;
+      }
+      if (dt > 0 && up > 0) {
+        _netTotalUp[s.iface] = (_netTotalUp[s.iface] ?? 0) + (up * dt).round();
+      }
+      _netPrevIn[s.iface] = s.inOctets;
+      result.add(
+        NetStat(
+          iface: s.iface,
+          devName: s.devName.isEmpty ? null : s.devName,
+          downBps: down,
+          upBps: up,
+          totalDownBytes: _netTotalDown[s.iface],
+          totalUpBytes: _netTotalUp[s.iface],
+        ),
+      );
     }
-    if (dt > 0) _prevNetTime = now;
+    // 清理不在本轮在册接口中的状态（拔插/虚拟网卡轮换）：速率与 Σ 表
+    // 随接口消失即回收，防长跑无界增长。
+    final seen = {for (final s in stats) s.iface};
+    _netPrevIn.removeWhere((k, _) => !seen.contains(k));
+    _netLastUp.removeWhere((k, _) => !seen.contains(k));
+    _netTotalDown.removeWhere((k, _) => !seen.contains(k));
+    _netTotalUp.removeWhere((k, _) => !seen.contains(k));
+    // 无条件推进采样时刻：否则首轮 dt=0 不记录，之后 dt 永远为 0，
+    // 速率永远算不出（本轮 NET「没实时数据」的根因）。
+    _prevNetTime = now;
     return result;
   }
 
+  List<GpuStat> _gpusLatest = const [];
+  bool _gpusBusy = false;
+
   @override
-  Future<List<GpuStat>> gpus() async {
-    final data = await _ps(r'''
-$eng=@();
-try { $e=Get-Counter -Counter '\GPU Engine(*)\Utilization Percentage' -SampleInterval 1 -MaxSamples 2 -ErrorAction Stop | Select-Object -Last 1; $eng=@($e.CounterSamples|Select-Object InstanceName,CookedValue) } catch {}
-$mem=@();
-try { $m=Get-Counter -Counter '\GPU Adapter Memory(*)\Dedicated Usage' -SampleInterval 1 -MaxSamples 2 -ErrorAction Stop | Select-Object -Last 1; $mem=@($m.CounterSamples|Select-Object InstanceName,CookedValue) } catch {}
-@{eng=$eng;mem=$mem}|ConvertTo-Json -Compress -Depth 4
-''');
-    final map = _asMap(data);
+  Future<List<GpuStat>> gpus() {
+    // nvidia-smi/PDH 进程不阻塞 1s 轮询：缓存即时返回 + 后台刷新。
+    if (!_gpusBusy) {
+      _gpusBusy = true;
+      unawaited(
+        _collectGpus()
+            .then((v) => _gpusLatest = v)
+            .whenComplete(() => _gpusBusy = false),
+      );
+    }
+    return Future.value(_gpusLatest);
+  }
+
+  Future<List<GpuStat>> _collectGpus() async {
+    // 引擎/显存样本来自 PDH 采样窗口（与 CPU/磁盘/网络同一时刻）。
+    final rate = await _rateCounters();
     final byAdapter = <String, GpuStatBuilder>{};
     const engKeys = {
       'engtype_3d': '3D',
@@ -292,51 +380,56 @@ try { $m=Get-Counter -Counter '\GPU Adapter Memory(*)\Dedicated Usage' -SampleIn
       'engtype_video_encode': 'VideoEncode',
       'engtype_compute': 'Compute',
     };
-    if (map != null) {
-      for (final e in _asList(map['eng'])) {
-        final m = e as Map<String, dynamic>;
-        final inst = m['InstanceName'] as String? ?? '';
-        final adapter = _adapterFromInstance(inst);
-        final builder = byAdapter.putIfAbsent(adapter, () => GpuStatBuilder(adapter));
-        for (final entry in engKeys.entries) {
-          if (inst.toLowerCase().contains(entry.key)) {
-            builder.accum(entry.value, _d(m['CookedValue']));
-          }
+    for (final s in rate.gpuEngines) {
+      final adapter = _adapterFromInstance(s.instance);
+      final builder = byAdapter.putIfAbsent(
+        adapter,
+        () => GpuStatBuilder(adapter),
+      );
+      for (final entry in engKeys.entries) {
+        if (s.instance.toLowerCase().contains(entry.key)) {
+          builder.accum(entry.value, s.value);
         }
       }
-      for (final e in _asList(map['mem'])) {
-        final m = e as Map<String, dynamic>;
-        final inst = m['InstanceName'] as String? ?? '';
-        final adapter = _adapterFromInstance(inst);
-        final builder = byAdapter.putIfAbsent(adapter, () => GpuStatBuilder(adapter));
-        builder.memUsedMiB = _i(m['CookedValue']) ~/ (1024 * 1024);
-      }
+    }
+    for (final s in rate.gpuMem) {
+      final adapter = _adapterFromInstance(s.instance);
+      final builder = byAdapter.putIfAbsent(
+        adapter,
+        () => GpuStatBuilder(adapter),
+      );
+      builder.memUsedMiB = s.value.round() ~/ (1024 * 1024);
     }
     var result = byAdapter.values.map((b) => b.build()).toList();
     if (result.isEmpty) {
       // nvidia-smi 兜底
       final nv = await _shell.run('nvidia-smi', [
-        '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw',
+        '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,utilization.memory,fan.speed,clocks.current.graphics',
         '--format=csv,noheader,nounits',
       ]);
       if (nv != null) {
         for (final line in nv.split('\n')) {
           final parts = line.split(',').map((e) => e.trim()).toList();
           if (parts.length < 6) continue;
-          result.add(GpuStat(
-            name: parts[0],
-            usage: double.tryParse(parts[1]),
-            memUsedMiB: int.tryParse(parts[2]),
-            memTotalMiB: int.tryParse(parts[3]),
-            tempC: double.tryParse(parts[4]),
-            powerW: double.tryParse(parts[5]),
-          ));
+          result.add(
+            GpuStat(
+              name: parts[0],
+              usage: double.tryParse(parts[1]),
+              memUsedMiB: int.tryParse(parts[2]),
+              memTotalMiB: int.tryParse(parts[3]),
+              tempC: double.tryParse(parts[4]),
+              powerW: double.tryParse(parts[5]),
+              memUtilPct: _optDouble(parts, 6),
+              fanPct: _optDouble(parts, 7),
+              clockMhz: _optDouble(parts, 8),
+            ),
+          );
         }
       }
     } else {
       // 有 PDH 数据时，用 nvidia-smi 补齐缺失字段（温度/功耗/显存总量等）
       final nv = await _shell.run('nvidia-smi', [
-        '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw',
+        '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,utilization.memory,fan.speed,clocks.current.graphics',
         '--format=csv,noheader,nounits',
       ]);
       if (nv != null) {
@@ -353,18 +446,49 @@ try { $m=Get-Counter -Counter '\GPU Adapter Memory(*)\Dedicated Usage' -SampleIn
               final pdhUsed = g.memUsedMiB ?? 0;
               return GpuStat(
                 name: g.name == 'GPU' ? r[0] : g.name,
-                usage: g.usage ?? double.tryParse(r[1]),
+                usage: double.tryParse(r[1]) ?? g.usage,
                 // PDH 读数为 0 时视为缺失，用 nvidia-smi 兜底
                 memUsedMiB: pdhUsed == 0 ? int.tryParse(r[2]) : pdhUsed,
                 memTotalMiB: g.memTotalMiB ?? int.tryParse(r[3]),
                 tempC: double.tryParse(r[4]),
                 powerW: double.tryParse(r[5]),
+                memUtilPct: _optDouble(r, 6),
+                fanPct: _optDouble(r, 7),
+                clockMhz: _optDouble(r, 8),
                 engines: g.engines,
               );
             }
           }
           return g;
         }).toList();
+      }
+    }
+    if (result.isEmpty) {
+      // AMD / Intel 等非 NVIDIA：nvidia-smi 不存在时，用 Win32_VideoController
+      // （原生 wmic）拿显卡名与显存总量；占用/温度等无源则优雅隐藏。
+      final w = await _shell.run('wmic', [
+        'path',
+        'Win32_VideoController',
+        'get',
+        'Name,AdapterRAM',
+        '/format:csv',
+      ]);
+      if (w != null) {
+        for (final l in w.split('\n')) {
+          final f = l.trim().split(',');
+          if (f.length < 3 || f[0] == 'Node') continue;
+          final name = f[2];
+          if (name.isEmpty) continue;
+          final ramMiB = int.tryParse(f[1]);
+          result.add(
+            GpuStat(
+              name: name,
+              memTotalMiB: (ramMiB != null && ramMiB > 0)
+                  ? ramMiB ~/ (1024 * 1024)
+                  : null,
+            ),
+          );
+        }
       }
     }
     return result;
@@ -379,47 +503,106 @@ try { $m=Get-Counter -Counter '\GPU Adapter Memory(*)\Dedicated Usage' -SampleIn
 
   @override
   Future<List<ProcStat>> procs() async {
-    final data = await _ps(r'''
-$gp=@(Get-Process -ErrorAction SilentlyContinue | Select-Object Id,Name,@{n='cpu';e={$_.CPU}},@{n='ws';e={$_.WorkingSet64}},@{n='th';e={try{$_.Threads.Count}catch{0}}});
-$wmi=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId,ParentProcessId,CommandLine);
-$wh=@{}; foreach($x in $wmi){$wh[[int]$x.ProcessId]=$x};
-$u=@{};
-try { foreach($l in (tasklist /v /fo csv /nh 2>$null)){ $f=$l -split '","'; if($f.Count -ge 7){ $id=0; if([int]::TryParse($f[1].Replace('"',''),[ref]$id)){ $u[$id]=$f[6].Replace('"','') } } } } catch {}
-$out=@();
-foreach($p in $gp){ $w=$wh[[int]$p.Id]; $out+=[pscustomobject]@{pid=[int]$p.Id;ppid=if($w){[int]$w.ParentProcessId}else{0};name=$p.Name;cpu=$p.cpu;ws=$p.ws;th=$p.th;cmd=$w.CommandLine;user=if($u.ContainsKey([int]$p.Id)){$u[[int]$p.Id]}} };
-$out|ConvertTo-Json -Compress -Depth 3
-''');
-    final rows = _asList(data);
-    if (rows.isEmpty && data == null) throw StateError('procs unavailable');
-    final list = <ProcStat>[];
+    // 主路径：纯 FFI 明细（快照+Times+MemoryInfo+TokenUser+镜像路径）；
+    // 次路径：快照 + 原生 tasklist；两者皆失败时抛错由 UI 降级提示。
+    final det = winProcessDetails();
+    if (det != null) {
+      return _buildProcsFFI(det);
+    }
+    final snap = winProcessSnapshot();
+    final tl = await _tasklistRows();
+    if (snap != null && tl != null) {
+      return _buildProcs(snap, tl);
+    }
+    throw StateError('procs unavailable');
+  }
+
+  List<ProcStat> _buildProcsFFI(Map<int, ProcDetail> det) {
     final now = DateTime.now();
     final dt = now.difference(_prevProcTime).inMilliseconds / 1000.0;
     final next = <int, double>{};
-    for (final e in rows) {
-      final m = e as Map<String, dynamic>;
-      final pid = _i(m['pid']);
-      if (pid <= 0) continue;
-      final cpuSec = _d(m['cpu']);
-      next[pid] = cpuSec;
+    final list = <ProcStat>[];
+    for (final e in det.entries) {
+      final cpuSec = e.value.cpuSec;
+      next[e.key] = cpuSec;
       double cpuPct = 0;
       if (dt > 0 && _prevProcTime.millisecondsSinceEpoch != 0) {
-        final prev = _prevProcCpu[pid];
+        final prev = _prevProcCpu[e.key];
         if (prev != null) {
           cpuPct = ((cpuSec - prev) / dt * 100).clamp(0, 100000);
         }
       }
-      final rss = _i(m['ws']);
-      list.add(ProcStat(
-        pid: pid,
-        ppid: _i(m['ppid']),
-        name: (m['name'] as String?)?.trim() ?? 'unknown',
-        cpuPct: cpuPct,
-        user: (m['user'] as String?)?.trim(),
-        cmdline: (m['cmd'] as String?)?.trim(),
-        rssBytes: rss == 0 ? null : rss,
-        memPct: _totalMemMiB == 0 ? null : rss / 1024 / 1024 / _totalMemMiB * 100,
-        threads: _i(m['th']) == 0 ? null : _i(m['th']),
-      ));
+      var rss = e.value.memBytes;
+      var user = e.value.user;
+      final extra = _tlExtra[e.key];
+      if (extra != null) {
+        if (rss == 0) rss = extra.memKb * 1024;
+        user ??= extra.user;
+      }
+      final th = e.value.threads;
+      final cmd = e.value.image.isEmpty ? null : e.value.image;
+      list.add(
+        ProcStat(
+          pid: e.key,
+          ppid: e.value.ppid,
+          name: e.value.name,
+          cpuPct: cpuPct,
+          user: user,
+          cmdline: cmd,
+          rssBytes: rss == 0 ? null : rss,
+          memPct: _totalMemMiB == 0
+              ? null
+              : rss / 1024 / 1024 / _totalMemMiB * 100,
+          threads: th == 0 ? null : th,
+        ),
+      );
+    }
+    if (dt > 0) {
+      _prevProcCpu = next;
+      _prevProcTime = now;
+    } else if (_prevProcTime.millisecondsSinceEpoch == 0) {
+      _prevProcCpu = next;
+      _prevProcTime = now;
+    }
+    _maybeEnrichTl();
+    return list;
+  }
+
+  List<ProcStat> _buildProcs(
+    Map<int, ({int ppid, int threads})> snap,
+    Map<int, ({String name, int memKb, int cpuSec, String user})> tl,
+  ) {
+    final now = DateTime.now();
+    final dt = now.difference(_prevProcTime).inMilliseconds / 1000.0;
+    final next = <int, double>{};
+    final list = <ProcStat>[];
+    for (final e in tl.entries) {
+      final cpuSec = e.value.cpuSec.toDouble();
+      next[e.key] = cpuSec;
+      double cpuPct = 0;
+      if (dt > 0 && _prevProcTime.millisecondsSinceEpoch != 0) {
+        final prev = _prevProcCpu[e.key];
+        if (prev != null) {
+          cpuPct = ((cpuSec - prev) / dt * 100).clamp(0, 100000);
+        }
+      }
+      final rss = e.value.memKb * 1024;
+      final th = snap[e.key]?.threads ?? 0;
+      list.add(
+        ProcStat(
+          pid: e.key,
+          ppid: snap[e.key]?.ppid ?? 0,
+          name: e.value.name,
+          cpuPct: cpuPct,
+          user: e.value.user,
+          cmdline: null,
+          rssBytes: rss == 0 ? null : rss,
+          memPct: _totalMemMiB == 0
+              ? null
+              : rss / 1024 / 1024 / _totalMemMiB * 100,
+          threads: th == 0 ? null : th,
+        ),
+      );
     }
     if (dt > 0) {
       _prevProcCpu = next;
@@ -431,37 +614,89 @@ $out|ConvertTo-Json -Compress -Depth 3
     return list;
   }
 
-  @override
-  Future<BatteryStat?> battery() async {
-    final data = await _ps(r'''
-$b=Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1;
-if($null -eq $b){ '' } else { @{p=$b.EstimatedChargeRemaining;s=$b.BatteryStatus;t=$b.EstimatedRunTime}|ConvertTo-Json -Compress }
-''');
-    final m = _asMap(data);
-    if (m == null) return null;
-    final p = _i(m['p']);
-    final s = _i(m['s']);
-    final t = _i(m['t']);
-    // Win32_Battery.BatteryStatus: 1放电 2接通 3充满 4低 5危急 6-8充电 10部分 11充电未知
-    const statusNames = {
-      1: 'Discharging',
-      2: 'AC power',
-      3: 'Full',
-      4: 'Low',
-      5: 'Critical',
-      6: 'Charging',
-      7: 'Charging',
-      8: 'Charging',
-      10: 'Partially charged',
-      11: 'Charging',
-    };
-    final charging = s == 6 || s == 7 || s == 8 || s == 11;
-    return BatteryStat(
-      percent: p.clamp(0, 100),
-      charging: charging,
-      status: statusNames[s],
-      timeToEmptyHours: !charging && t > 0 ? t / 60.0 : null,
-    );
+  // 后台 tasklist /v 补采（保护进程/服务的 user+mem）：FFI 打不开的进程
+  // 首屏缺这些字段，后台原生 tasklist（约 10s）补齐，不阻塞首屏。
+  static const _bgInterval = Duration(seconds: 30);
+  Map<int, ({String name, int memKb, int cpuSec, String user})> _tlExtra =
+      const {};
+  Future<void>? _tlInFlight;
+  DateTime _tlTime = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _maybeEnrichTl() {
+    if (_tlInFlight != null) return;
+    if (DateTime.now().difference(_tlTime) < _bgInterval) return;
+    _tlInFlight = _enrichTl().whenComplete(() {
+      _tlInFlight = null;
+    });
+  }
+
+  Future<void> _enrichTl() async {
+    try {
+      final tl = await _tasklistRows();
+      if (tl != null) _tlExtra = tl;
+      _tlTime = DateTime.now();
+    } catch (_) {
+      _tlTime = DateTime.now();
+    }
+  }
+
+  /// tasklist /v /fo csv /nh：原生 exe，一次调用给出
+  /// 名称/内存占用/用户/CPU 时间，按 pid 键控。
+  Future<Map<int, ({String name, int memKb, int cpuSec, String user})>?>
+  _tasklistRows() async {
+    if (!Platform.isWindows) return null;
+    try {
+      final lines = await _shell.lines('tasklist', const [
+        '/v',
+        '/fo',
+        'csv',
+        '/nh',
+      ], timeout: const Duration(seconds: 20));
+      if (lines.isEmpty) return null;
+      final map = <int, ({String name, int memKb, int cpuSec, String user})>{};
+      for (final l in lines) {
+        final t = l.trim();
+        if (!t.startsWith('"')) continue;
+        final body = t.endsWith('"')
+            ? t.substring(1, t.length - 1)
+            : t.substring(1);
+        final f = body.split('","');
+        if (f.length < 8) continue;
+        final pid = int.tryParse(f[1]);
+        if (pid == null || pid <= 0) continue;
+        final img = f[0];
+        map[pid] = (
+          name: img.endsWith('.exe') ? img.substring(0, img.length - 4) : img,
+          memKb: int.tryParse(f[4].replaceAll(RegExp(r'[^0-9]'), '')) ?? 0,
+          cpuSec: _parseCpuTime(f[7]),
+          user: f[6],
+        );
+      }
+      return map.isEmpty ? null : map;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// CPU 时间列：H:MM:SS / MM:SS / SS（随 locale 变化）。
+  static int _parseCpuTime(String s) {
+    final parts = s.trim().split(':');
+    int h = 0, m = 0, sec = 0;
+    try {
+      if (parts.length == 3) {
+        h = int.parse(parts[0]);
+        m = int.parse(parts[1]);
+        sec = int.parse(parts[2].split('.')[0]);
+      } else if (parts.length == 2) {
+        m = int.parse(parts[0]);
+        sec = int.parse(parts[1].split('.')[0]);
+      } else if (parts.length == 1) {
+        sec = int.parse(parts[0].split('.')[0]);
+      }
+    } catch (_) {
+      return 0;
+    }
+    return h * 3600 + m * 60 + sec;
   }
 
   @override
@@ -471,9 +706,45 @@ if($null -eq $b){ '' } else { @{p=$b.EstimatedChargeRemaining;s=$b.BatteryStatus
     r = await _shell.run('taskkill', ['/PID', '$pid', '/F']);
     return r != null;
   }
+
+  @override
+  Future<BatteryStat?> battery() async {
+    final p = winPowerStatus();
+    if (p == null) return null;
+    // BatteryFlag 位定义（winnt.h）：HIGH=0x1 / LOW=0x2 / CRITICAL=0x4 /
+    // CHARGING=0x8 / NO_SYSTEM_BATTERY=0x80。0x80 表示台式机无电池。
+    if ((p.flag & 0x80) != 0) return null;
+    // 255 = 电量未知（无估计值），不做假数据。
+    if (p.percent == 255) return null;
+    final charging = (p.flag & 0x8) != 0;
+    final full = !charging && p.percent >= 100;
+    final String status;
+    if (charging) {
+      status = 'Charging';
+    } else if (full) {
+      status = 'Full';
+    } else {
+      status = 'Discharging';
+    }
+    return BatteryStat(
+      percent: p.percent.clamp(0, 100),
+      charging: charging,
+      status: status,
+      // 0xFFFFFFFF 表示未知/无估计值。
+      timeToEmptyHours: !charging && p.lifeSec > 0 && p.lifeSec < 0x7ffffff0
+          ? p.lifeSec / 3600.0
+          : null,
+      timeToFullHours: charging && p.fullSec > 0 && p.fullSec < 0x7ffffff0
+          ? p.fullSec / 3600.0
+          : null,
+    );
+  }
 }
 
-/// GPU 多引擎采样累加器（同一适配器多个引擎实例求均值）。
+/// GPU 引擎/显存样本聚合：跨进程 SUM（clamp 0..100），usage 优先 3D。
+double? _optDouble(List<String> parts, int i) =>
+    i < parts.length ? double.tryParse(parts[i]) : null;
+
 class GpuStatBuilder {
   GpuStatBuilder(this.name);
 
@@ -488,12 +759,13 @@ class GpuStatBuilder {
   GpuStat build() {
     final engines = <String, double>{};
     for (final e in _eng.entries) {
-      engines[e.key] = e.value.reduce((a, b) => a + b) / e.value.length;
+      engines[e.key] = e.value.reduce((a, b) => a + b).clamp(0, 100);
     }
-    final usage = engines['3D'] ??
+    final usage =
+        engines['3D'] ??
         (engines.isEmpty
             ? null
-            : engines.values.reduce((a, b) => a + b) / engines.length);
+            : engines.values.reduce((a, b) => a + b).clamp(0, 100));
     return GpuStat(
       name: name,
       usage: usage,

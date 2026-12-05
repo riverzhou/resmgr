@@ -22,7 +22,10 @@ Future<void> main() async {
     stdout.writeln('bat  : ${await _show(() => c.battery())}');
     final procs = await _show(() => c.procs()) ?? const [];
     stdout.writeln('procs: ${procs.length} 个');
-    for (final p in (procs.toList()..sort((a, b) => b.cpuPct.compareTo(a.cpuPct))).take(8)) {
+    for (final p
+        in (procs.toList()..sort((a, b) => b.cpuPct.compareTo(a.cpuPct))).take(
+          8,
+        )) {
       stdout.writeln('  $p');
     }
   }

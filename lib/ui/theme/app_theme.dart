@@ -16,7 +16,7 @@ ThemeData buildTheme(ResmgrPalette p) {
       onSecondary: p.dark ? const Color(0xFF120A24) : Colors.white,
       surface: p.surface,
       onSurface: p.text,
-      error: const Color(0xFFFF5C5C),
+      error: p.danger,
       onError: Colors.white,
     ),
     dividerTheme: DividerThemeData(color: p.border, thickness: 1, space: 1),
@@ -26,11 +26,18 @@ ThemeData buildTheme(ResmgrPalette p) {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: p.border),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 12),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.35),
+            blurRadius: 12,
+          ),
         ],
       ),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      textStyle: TextStyle(color: p.text, fontSize: 12, fontFamily: 'monospace'),
+      textStyle: TextStyle(
+        color: p.text,
+        fontSize: 12,
+        fontFamily: 'monospace',
+      ),
       waitDuration: const Duration(milliseconds: 150),
     ),
     textTheme: TextTheme(

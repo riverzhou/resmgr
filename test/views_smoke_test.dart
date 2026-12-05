@@ -6,15 +6,15 @@ import 'package:resmgr/ui/state/app_state.dart';
 import 'package:resmgr/ui/theme/app_theme.dart';
 import 'package:resmgr/ui/theme/palette.dart';
 import 'package:resmgr/ui/views/overview_view.dart';
-import 'package:resmgr/ui/views/performance_view.dart';
 import 'package:resmgr/ui/views/processes_view.dart';
 import 'package:resmgr/ui/views/settings_view.dart';
 
 import 'metrics_test.dart' show FakeCollector;
 
-/// 视图冒烟测试：四个页面在 fake 采集数据下应能正常构建与重建。
+/// 视图冒烟测试：总览/进程/设置三视图在 fake 采集数据下应能正常构建与重建
+/// （performance 页已并入总览）。
 void main() {
-  testWidgets('四个视图渲染无异常', (tester) async {
+  testWidgets('三视图渲染无异常', (tester) async {
     final service = MetricsService(
       collector: FakeCollector(),
       tick: const Duration(milliseconds: 50),
@@ -35,7 +35,6 @@ void main() {
     }
 
     await pumpView((s) => OverviewView(state: s));
-    await pumpView((s) => PerformanceView(state: s));
     await pumpView((s) => ProcessesView(state: s));
 
     // 进程页交互冒烟：排序、树切换、搜索

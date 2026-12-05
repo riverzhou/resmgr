@@ -13,9 +13,14 @@ String formatBytes(int? bytes) {
   return '${v.toStringAsFixed(i == 0 ? 0 : 1)} ${units[i]}';
 }
 
-String formatBps(double bps) => '${formatBytes(bps.round())}/s';
+/// 速率格式化；null/非有限值（采集缺失或异常）返回 '?'，不做假数据。
+String formatBps(double? bps) {
+  if (bps == null || !bps.isFinite) return '?';
+  return '${formatBytes(bps.round())}/s';
+}
 
-String formatPct(double pct, [int digits = 1]) => '${pct.toStringAsFixed(digits)}%';
+String formatPct(double pct, [int digits = 1]) =>
+    '${pct.toStringAsFixed(digits)}%';
 
 String formatFreq(double? mhz) {
   if (mhz == null) return '?';
@@ -24,13 +29,3 @@ String formatFreq(double? mhz) {
 }
 
 String formatTemp(double? c) => c == null ? '?' : '${c.toStringAsFixed(0)}°C';
-
-String formatUptime(Duration d) {
-  final days = d.inDays;
-  final h = d.inHours % 24;
-  final m = d.inMinutes % 60;
-  final s = d.inSeconds % 60;
-  if (days > 0) return '${days}d ${h}h ${m}m';
-  if (h > 0) return '${h}h ${m}m ${s}s';
-  return '${m}m ${s}s';
-}

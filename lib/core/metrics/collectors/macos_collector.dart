@@ -12,14 +12,15 @@ class MacOSCollector implements ResourceCollector {
   DateTime _prevNetTime = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<String, int> _netDownTotal = {};
   final Map<String, int> _netUpTotal = {};
-  Map<String, List<int>> _prevDiskIo = const {};
-  DateTime _prevDiskTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   Map<String, String>? _gpuInfoCache;
   Map<String, ({int size, String model})>? _diskInfoCache;
 
   /// 每核占用（mach FFI）；不可用时为 null，UI 回退仅显示总占用。
   final MachCpuSampler? _mach = MachCpuSampler.tryOpen();
+
+  /// 逻辑核数缓存（sysctl hw.logicalcpu，只查一次）。
+  int? _logicalCoresCache;
 
   static Future<String?> _sysctl(String key) async {
     return const Shell().run('sysctl', ['-n', key]);
@@ -55,26 +56,39 @@ class MacOSCollector implements ResourceCollector {
 
   @override
   Future<CpuStat> cpu() async {
-    final out = await _shell.lines(
-      'top',
-      ['-l', '2', '-n', '0', '-s', '1', '-F'],
-      timeout: const Duration(seconds: 6),
-    );
+    // 注意：top 的 -n 是"最多显示进程数"，-n 0 会使进程行恒空
+    // （cpu() 只需摘要行用 -n 0 正确，此处必须列出进程）。
+    final out = await _shell.lines('top', [
+      '-l',
+      '2',
+      '-s',
+      '1',
+      '-F',
+    ], timeout: const Duration(seconds: 6));
     String? usageLine;
     for (final l in out) {
       if (l.contains('CPU usage:')) usageLine = l;
     }
     if (usageLine == null) throw StateError('top cpu unavailable');
-    final m = RegExp(r'([\d.]+)% user, ([\d.]+)% sys, ([\d.]+)% idle').firstMatch(usageLine);
+    final m = RegExp(r'([\d.]+)% user, ([\d.]+)% sys, ([\d.]+)% idle')
+        .firstMatch(usageLine);
     if (m == null) throw StateError('top cpu parse failed');
     final idle = double.parse(m.group(3)!);
     final loadRaw = (await _sysctl('vm.loadavg')) ?? '';
-    final nums = RegExp(r'([\d.]+)').allMatches(loadRaw).map((e) => double.parse(e.group(1)!)).toList();
+    final nums = RegExp(r'([\d.]+)')
+        .allMatches(loadRaw)
+        .map((e) => double.parse(e.group(1)!))
+        .toList();
     final perCore = _mach?.sample();
+    // mach 不可用时逻辑核数取 sysctl 真实值（不得恒 1，与 info() 矛盾）。
+    final logical = _logicalCoresCache ??=
+        int.tryParse((await _sysctl('hw.logicalcpu'))?.trim() ?? '') ?? 1;
     return CpuStat(
       usage: (100 - idle).clamp(0, 100),
-      cores: perCore == null ? const [] : [for (final u in perCore) CoreStat(usage: u)],
-      logicalCores: perCore?.length ?? 1,
+      cores: perCore == null
+          ? const []
+          : [for (final u in perCore) CoreStat(usage: u)],
+      logicalCores: perCore?.length ?? logical,
       loadAvg: nums.take(3).toList(),
     );
   }
@@ -96,7 +110,9 @@ class MacOSCollector implements ResourceCollector {
 
     final p = pages();
     int mb(int pages) => pages * ps ~/ (1024 * 1024);
-    final total = (int.tryParse((await _sysctl('hw.memsize'))?.trim() ?? '') ?? 0) ~/ (1024 * 1024);
+    final total =
+        (int.tryParse((await _sysctl('hw.memsize'))?.trim() ?? '') ?? 0) ~/
+        (1024 * 1024);
     final free = mb(p['Pages free'] ?? 0);
     final inactive = mb(p['Pages inactive'] ?? 0);
     final active = mb(p['Pages active'] ?? 0);
@@ -106,7 +122,8 @@ class MacOSCollector implements ResourceCollector {
     int? swapTotal;
     int? swapUsed;
     final swapRaw = (await _sysctl('vm.swapusage')) ?? '';
-    final sm = RegExp(r'total = ([\d.]+)([KMG]) .*used = ([\d.]+)([KMG])').firstMatch(swapRaw);
+    final sm = RegExp(r'total = ([\d.]+)([KMG]) .*used = ([\d.]+)([KMG])')
+        .firstMatch(swapRaw);
     if (sm != null) {
       swapTotal = _toMiB(double.parse(sm.group(1)!), sm.group(2)!);
       swapUsed = _toMiB(double.parse(sm.group(3)!), sm.group(4)!);
@@ -134,56 +151,63 @@ class MacOSCollector implements ResourceCollector {
 
   @override
   Future<List<DiskStat>> disks() async {
-    final out = await _shell.lines(
-      'iostat',
-      ['-d', '-w', '1', '-c', '2'],
-      timeout: const Duration(seconds: 6),
-    );
-    final now = DateTime.now();
-    final dt = _prevDiskTime.millisecondsSinceEpoch == 0 ? 0.0 : now.difference(_prevDiskTime).inMilliseconds / 1000.0;
-    final cur = <String, List<int>>{};
+    // macOS `iostat -d` 每盘仅输出 KB/t、tps、MB/s 三个总量列，
+    // 没有按方向的读/写速率列（man iostat 确认）；因此速率置 null
+    // （UI 优雅隐藏），iostat 仅用于枚举磁盘，容量/型号走 diskutil。
+    final out = await _shell.lines('iostat', [
+      '-d',
+      '-w',
+      '1',
+      '-c',
+      '2',
+    ], timeout: const Duration(seconds: 6));
+    final ids = <String>[];
     for (final line in out) {
       final parts = line.trim().split(RegExp(r'\s+'));
-      if (parts.isEmpty || !RegExp(r'^disk\d+$').hasMatch(parts.first)) continue;
-      // 第二份报告才有稳态值：取每盘最后一次出现
-      final r = double.tryParse(parts.length > 1 ? parts[1] : '') ?? 0;
-      final w = double.tryParse(parts.length > 2 ? parts[2] : '') ?? 0;
-      cur[parts.first] = [(r * 1024).round(), (w * 1024).round()];
+      if (parts.isEmpty || !RegExp(r'^disk\d+$').hasMatch(parts.first)) {
+        continue;
+      }
+      if (!ids.contains(parts.first)) ids.add(parts.first);
     }
-    _prevDiskTime = now;
-    final prev = _prevDiskIo;
-    _prevDiskIo = cur;
+    if (ids.isEmpty) return const [];
 
     // 容量/型号缓存（diskutil 较慢，只跑一次）
-    final info = _diskInfoCache ??= await _loadDiskInfo(cur.keys.toList());
+    final info = _diskInfoCache ??= await _loadDiskInfo(ids);
 
     final result = <DiskStat>[];
-    for (final e in cur.entries) {
-      final p = prev[e.key];
-      final meta = info[e.key];
-      result.add(DiskStat(
-        id: e.key,
-        name: meta?.model ?? e.key,
-        readBps: p != null && dt > 0 ? (e.value[0] - p[0]) / dt : 0,
-        writeBps: p != null && dt > 0 ? (e.value[1] - p[1]) / dt : 0,
-        model: meta?.model,
-        sizeBytes: meta?.size,
-      ));
+    for (final id in ids) {
+      final meta = info[id];
+      result.add(
+        DiskStat(
+          id: id,
+          name: meta?.model ?? id,
+          readBps: null,
+          writeBps: null,
+          model: meta?.model,
+          sizeBytes: meta?.size,
+        ),
+      );
     }
     result.sort((a, b) => a.id.compareTo(b.id));
     return result;
   }
 
-  Future<Map<String, ({int size, String model})>> _loadDiskInfo(List<String> disks) async {
+  Future<Map<String, ({int size, String model})>> _loadDiskInfo(
+    List<String> disks,
+  ) async {
     final map = <String, ({int size, String model})>{};
     for (final d in disks) {
-      final out = await _shell.lines('diskutil', ['info', d], timeout: const Duration(seconds: 6));
+      final out = await _shell.lines('diskutil', [
+        'info',
+        d,
+      ], timeout: const Duration(seconds: 6));
       String? size;
       String? model;
       for (final line in out) {
         final sm = RegExp(r'Disk Size \(B\):\s+(\d+)').firstMatch(line);
         if (sm != null) size = sm.group(1);
-        final mm = RegExp(r'(Media Name|Device Model|Product):\s+(.+)').firstMatch(line);
+        final mm = RegExp(r'(Media Name|Device Model|Product):\s+(.+)')
+            .firstMatch(line);
         if (mm != null) model ??= mm.group(2)!.trim();
       }
       if (size != null) {
@@ -198,16 +222,36 @@ class MacOSCollector implements ResourceCollector {
     final out = await _shell.lines('netstat', ['-ib']);
     final now = DateTime.now();
     final dt = now.difference(_prevNetTime).inMilliseconds / 1000.0;
+    // netstat -ib 列序随版本变化（Idrop/Odrop 列可有可无），
+    // 按表头行动态定位 Ibytes/Obytes 列，避免硬编码索引读错列。
+    var inIdx = -1;
+    var outIdx = -1;
+    var headCols = 0;
+    for (final line in out) {
+      final head = line.trim().split(RegExp(r'\s+'));
+      if (head.isNotEmpty && head.first == 'Name') {
+        inIdx = head.indexOf('Ibytes');
+        outIdx = head.indexOf('Obytes');
+        headCols = head.length;
+        break;
+      }
+    }
     final cur = <String, List<int>>{};
-    for (final line in out.skip(1)) {
-      final parts = line.trim().split(RegExp(r'\s+'));
-      if (parts.length < 10) continue;
-      final iface = parts.first;
-      if (iface == 'lo0') continue;
-      cur[iface] = [
-        int.tryParse(parts[5]) ?? 0,
-        int.tryParse(parts[9]) ?? 0,
-      ];
+    if (inIdx >= 0 && outIdx >= 0) {
+      final maxIdx = inIdx > outIdx ? inIdx : outIdx;
+      for (final line in out) {
+        final parts = line.trim().split(RegExp(r'\s+'));
+        // 空列（如隧道接口无链路地址）会被 \s+ 塌缩致列左移：行列数
+        // 与表头不一致即跳过，防读到错列整数值。
+        if (parts.length <= maxIdx || parts.first == 'Name') continue;
+        if (headCols > 0 && parts.length != headCols) continue;
+        final iface = parts.first;
+        if (iface == 'lo0') continue;
+        final ib = int.tryParse(parts[inIdx]);
+        final ob = int.tryParse(parts[outIdx]);
+        if (ib == null || ob == null) continue;
+        cur[iface] = [ib, ob];
+      }
     }
     final prev = _prevNet;
     final result = <NetStat>[];
@@ -215,18 +259,24 @@ class MacOSCollector implements ResourceCollector {
       final p = prev[e.key];
       double d = 0, u = 0;
       if (p != null && dt > 0) {
-        d = (e.value[0] - p[0]) / dt;
-        u = (e.value[1] - p[1]) / dt;
+        // 计数器回绕/接口重建负值守卫（与 Windows dIn>=0、Linux 同口径）：
+        // 负值按 0 计，且不累计进 Σ。
+        final dd = e.value[0] - p[0];
+        final du = e.value[1] - p[1];
+        d = dd > 0 ? dd / dt : 0;
+        u = du > 0 ? du / dt : 0;
         _netDownTotal[e.key] = (_netDownTotal[e.key] ?? 0) + (d * dt).round();
         _netUpTotal[e.key] = (_netUpTotal[e.key] ?? 0) + (u * dt).round();
       }
-      result.add(NetStat(
-        iface: e.key,
-        downBps: d,
-        upBps: u,
-        totalDownBytes: _netDownTotal[e.key],
-        totalUpBytes: _netUpTotal[e.key],
-      ));
+      result.add(
+        NetStat(
+          iface: e.key,
+          downBps: d,
+          upBps: u,
+          totalDownBytes: _netDownTotal[e.key],
+          totalUpBytes: _netUpTotal[e.key],
+        ),
+      );
     }
     _prevNet = cur;
     if (dt > 0) _prevNetTime = now;
@@ -236,23 +286,26 @@ class MacOSCollector implements ResourceCollector {
 
   @override
   Future<List<GpuStat>> gpus() async {
-    final cache = _gpuInfoCache ??= await _loadGpuInfo();
-    if (cache == null || cache.isEmpty) return const [];
+    // 缓存含失败结果（空 map）：system_profiler 慢（最长 15s），
+    // 不得每 tick 重跑；GPU 名称/显存为静态信息，无需重试。
+    final cache = _gpuInfoCache ??=
+        (await _loadGpuInfo()) ?? <String, String>{};
+    if (cache.isEmpty) return const [];
     return [
       GpuStat(
         name: cache['name'] ?? 'GPU',
-        memTotalMiB: cache['vramMiB'] == null ? null : int.tryParse(cache['vramMiB']!),
+        memTotalMiB: cache['vramMiB'] == null
+            ? null
+            : int.tryParse(cache['vramMiB']!),
         // v1：macOS GPU 占用/温度待 SMC/Metal 补齐
       ),
     ];
   }
 
   Future<Map<String, String>?> _loadGpuInfo() async {
-    final out = await _shell.lines(
-      'system_profiler',
-      ['SPDisplaysDataType'],
-      timeout: const Duration(seconds: 15),
-    );
+    final out = await _shell.lines('system_profiler', [
+      'SPDisplaysDataType',
+    ], timeout: const Duration(seconds: 15));
     if (out.isEmpty) return null;
     final map = <String, String>{};
     for (final line in out) {
@@ -266,22 +319,32 @@ class MacOSCollector implements ResourceCollector {
 
   @override
   Future<List<ProcStat>> procs() async {
-    final out = await _shell.lines(
-      'top',
-      ['-l', '2', '-n', '0', '-s', '1', '-stats', 'pid,cpu,thcount,user,mem,command', '-o', 'cpu'],
-      timeout: const Duration(seconds: 8),
-    );
-    // top 批处理输出：跳过表头两行与空行
+    final out = await _shell.lines('top', [
+      '-l',
+      '2',
+      '-n',
+      '0',
+      '-s',
+      '1',
+      '-stats',
+      'pid,cpu,thcount,user,mem,command',
+      '-o',
+      'cpu',
+    ], timeout: const Duration(seconds: 8));
+    // top -l 2 输出两轮完整报告（各带表头）：第一轮 CPU 值无效，
+    // 见第二个表头时清空第一轮数据，只保留最后一轮。
     final list = <ProcStat>[];
     var seenHeader = 0;
     for (final line in out) {
       if (line.trim().isEmpty) continue;
       if (line.startsWith('PID') || line.contains('COMMAND')) {
         seenHeader++;
+        if (seenHeader == 2) list.clear();
         continue;
       }
       if (seenHeader < 1) continue;
-      final pm = RegExp(r'^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.*)$').firstMatch(line);
+      final pm = RegExp(r'^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(.*)$')
+          .firstMatch(line);
       if (pm == null) continue;
       final pid = int.tryParse(pm.group(1)!);
       if (pid == null) continue;
@@ -290,16 +353,18 @@ class MacOSCollector implements ResourceCollector {
       final user = pm.group(4)!;
       final mem = _parseSize(pm.group(5)!);
       final cmd = pm.group(6)!.trim();
-      list.add(ProcStat(
-        pid: pid,
-        ppid: 0,
-        name: cmd.split(RegExp(r'\s+')).first.split('/').last,
-        cpuPct: cpu,
-        user: user,
-        cmdline: cmd,
-        rssBytes: mem,
-        threads: th == 0 ? null : th,
-      ));
+      list.add(
+        ProcStat(
+          pid: pid,
+          ppid: 0,
+          name: cmd.split(RegExp(r'\s+')).first.split('/').last,
+          cpuPct: cpu,
+          user: user,
+          cmdline: cmd,
+          rssBytes: mem,
+          threads: th == 0 ? null : th,
+        ),
+      );
     }
     return list;
   }
@@ -325,10 +390,14 @@ class MacOSCollector implements ResourceCollector {
     final out = await _shell.lines('pmset', ['-g', 'batt']);
     if (out.isEmpty) return null;
     for (final line in out) {
-      final m = RegExp(r'(\d+)%;\s*([^;!]+)(?:;\s*([\d:]+)\s*(remaining|until full))?').firstMatch(line);
+      final m = RegExp(
+        r'(\d+)%;\s*([^;!]+)(?:;\s*([\d:]+)\s*(remaining|until full))?',
+      ).firstMatch(line);
       if (m == null) continue;
       final status = m.group(2)!.trim();
-      final charging = status.contains('charging');
+      // 'discharging' 子串包含 'charging'，必须锚定行首判断充电态；
+      // 'charged'（充满）不算充电。
+      final charging = RegExp(r'^\s*charging').hasMatch(status);
       final hms = m.group(3);
       double? hours;
       if (hms != null) {
@@ -338,7 +407,7 @@ class MacOSCollector implements ResourceCollector {
         }
       }
       return BatteryStat(
-        percent: (int.parse(m.group(1)!) ).clamp(0, 100),
+        percent: (int.parse(m.group(1)!)).clamp(0, 100),
         charging: charging,
         status: status,
         timeToEmptyHours: m.group(4) == 'remaining' ? hours : null,

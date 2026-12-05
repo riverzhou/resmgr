@@ -8,11 +8,11 @@ class FakeCollector implements ResourceCollector {
 
   @override
   Future<SystemInfo> info() async => const SystemInfo(
-        osName: 'test',
-        hostname: 'h',
-        cpuName: 'c',
-        logicalCores: 2,
-      );
+    osName: 'test',
+    hostname: 'h',
+    cpuName: 'c',
+    logicalCores: 2,
+  );
 
   @override
   Future<CpuStat> cpu() async {
@@ -45,7 +45,13 @@ class FakeCollector implements ResourceCollector {
 
 void main() {
   test('MemStat 百分比计算', () {
-    const m = MemStat(totalMiB: 200, usedMiB: 100, availableMiB: 100, swapTotalMiB: 50, swapUsedMiB: 25);
+    const m = MemStat(
+      totalMiB: 200,
+      usedMiB: 100,
+      availableMiB: 100,
+      swapTotalMiB: 50,
+      swapUsedMiB: 25,
+    );
     expect(m.usedPct, 50);
     expect(m.swapPct, 50);
   });
@@ -58,8 +64,13 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await svc.pollFast();
     await Future<void>.delayed(Duration.zero); // 等待广播事件投递
-    expect(snaps.length, greaterThanOrEqualTo(2));
-    expect(snaps.last.cpu!.usage, greaterThan(snaps.first.cpu!.usage));
+    // 首份快照为骨架（启动即推送，UI 第一帧渲染布局）
+    expect(snaps.first.cpu, isNull);
+    expect(snaps.first.mem, isNull);
+    // 各源逐源推送：带 cpu 的快照不止一份，且数值递增
+    final withCpu = snaps.where((s) => s.cpu != null).toList();
+    expect(withCpu.length, greaterThanOrEqualTo(2));
+    expect(withCpu.last.cpu!.usage, greaterThan(withCpu.first.cpu!.usage));
     await sub.cancel();
     svc.dispose();
   });

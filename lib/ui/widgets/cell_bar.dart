@@ -2,7 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 /// 单元格内的背景占用条（任务管理器式）：文字叠在半透明占用条上。
 class CellBar extends StatelessWidget {
-  const CellBar({super.key, required this.pct, required this.color, required this.child, this.height = 22});
+  const CellBar({
+    super.key,
+    required this.pct,
+    required this.color,
+    required this.child,
+    this.height = 22,
+  });
 
   /// 0..100
   final double pct;
@@ -25,12 +31,19 @@ class CellBar extends StatelessWidget {
               height: height,
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [color.withValues(alpha: 0.38), color.withValues(alpha: 0.16)],
+                  colors: [
+                    color.withValues(alpha: 0.38),
+                    color.withValues(alpha: 0.16),
+                  ],
                 ),
-                borderRadius: BorderRadius.circular(4),
+                // 方角：与总览块条/盒壳一致
+                borderRadius: BorderRadius.zero,
               ),
             ),
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Center(child: child)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Center(child: child),
+            ),
           ],
         ),
       ),

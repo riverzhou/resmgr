@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import '../../core/host_theme.dart';
 import '../../core/metrics/metrics_service.dart';
 import '../../core/metrics/models.dart';
 import '../../core/settings.dart';
+import '../theme/palette.dart';
 
 /// 历史环形缓冲：key -> 最近 [cap] 个采样。
 class HistoryStore {
@@ -17,7 +21,11 @@ class HistoryStore {
     if (l.length > cap) l.removeAt(0);
   }
 
-  List<double> get(String key) => _h[key] ?? const [];
+  /// 返回只读视图：缓冲为原地变更的活列表，调用方不得改动。
+  List<double> get(String key) {
+    final l = _h[key];
+    return l == null ? const [] : UnmodifiableListView(l);
+  }
 
   void clear() => _h.clear();
 }
@@ -27,6 +35,7 @@ class AppState extends ChangeNotifier {
   AppState(this.service) {
     _sub = service.stream.listen(_onSnapshot);
     service.paused = paused;
+    _startHistTimer();
   }
 
   final MetricsService service;
@@ -37,17 +46,61 @@ class AppState extends ChangeNotifier {
 
   // 设置
   bool paused = false;
-  int paletteIndex = 0;
+
+  /// 主题模式：深色 / 浅色 / 跟随桌面。默认深色（btop 气质）。
+  ThemeMode themeMode = ThemeMode.dark;
   double tickMs = 1000;
   double procTickMs = 3000;
 
-  /// 图形风格：0 面积 / 1 线 / 2 柱（btop symbols 配置对应）。
-  int graphStyle = 0;
+  /// 当前生效的配色（主题模式 + 桌面明暗解析结果）。
+  ResmgrPalette get palette {
+    switch (themeMode) {
+      case ThemeMode.dark:
+        return ResmgrPalette.darkTheme;
+      case ThemeMode.light:
+        return ResmgrPalette.lightTheme;
+      case ThemeMode.system:
+        return _hostDark ? ResmgrPalette.darkTheme : ResmgrPalette.lightTheme;
+    }
+  }
 
-  void setGraphStyle(int v) {
-    graphStyle = v;
+  // 桌面主题探测（仅 themeMode == system 时轮询）
+  final HostThemeDetector _hostDetector = const HostThemeDetector();
+  Timer? _hostTimer;
+  bool _hostDark = true;
+
+  void setThemeMode(ThemeMode mode) {
+    themeMode = mode;
     _persist();
+    _syncHostWatch();
     notifyListeners();
+  }
+
+  void _syncHostWatch() {
+    if (themeMode == ThemeMode.system) {
+      _hostTimer ??= Timer.periodic(
+        const Duration(seconds: 3),
+        (_) => _refreshHostTheme(),
+      );
+      if (_hostTheme == null) unawaited(_refreshHostTheme());
+    } else {
+      _hostTimer?.cancel();
+      _hostTimer = null;
+    }
+  }
+
+  HostTheme? _hostTheme;
+
+  bool _disposed = false;
+
+  Future<void> _refreshHostTheme() async {
+    final t = await _hostDetector.detect();
+    // await 期间可能已 dispose：notifyListeners 会触发断言。
+    if (t == null || _disposed) return;
+    if (_hostTheme == t) return;
+    _hostTheme = t;
+    _hostDark = t == HostTheme.dark;
+    if (themeMode == ThemeMode.system) notifyListeners();
   }
 
   // 导航
@@ -79,35 +132,45 @@ class AppState extends ChangeNotifier {
 
   final Set<int> _collapsed = {};
 
+  /// 历史图推样定时器：固定 1s（跟随 tick 设置），与快照 emit 节奏
+  /// 解耦——emit 抖动不再影响柱子移动节奏；所有卡片同一帧重画。
+  Timer? _histTimer;
+
   void _onSnapshot(Snapshot s) {
     latest = s;
-    _pushHistory(s);
     notifyListeners();
   }
 
+  void _startHistTimer() {
+    _histTimer?.cancel();
+    _histTimer = Timer.periodic(Duration(milliseconds: tickMs.round()), (_) {
+      if (paused) return;
+      final s = latest;
+      if (s == null) return;
+      _pushHistory(s);
+      notifyListeners();
+    });
+  }
+
   void _pushHistory(Snapshot s) {
+    // 只推 UI 实际消费的键（cpu.total / mem.* / disk.* / net.* /
+    // gpu.*.usage）；写而不读的键（每核/swap/显存/引擎）不再推样。
     final cpu = s.cpu;
     if (cpu != null) {
       history.push('cpu.total', cpu.usage);
-      for (var i = 0; i < cpu.cores.length; i++) {
-        history.push('cpu.core.$i', cpu.cores[i].usage);
-      }
     }
     final mem = s.mem;
     if (mem != null) {
-      history.push('mem.used.pct', mem.usedPct);
       // 堆叠历史图（btop mem 盒式）：已用/缓冲/缓存/可用 分段
       history.push('mem.used', mem.usedMiB.toDouble());
       history.push('mem.buffers', (mem.buffersMiB ?? 0).toDouble());
       history.push('mem.cached', (mem.cachedMiB ?? 0).toDouble());
       history.push('mem.avail', mem.availableMiB.toDouble());
-      if (mem.swapTotalMiB != null && mem.swapTotalMiB! > 0) {
-        history.push('mem.swap.pct', mem.swapPct);
-      }
     }
     for (final d in s.disks) {
-      history.push('disk.${d.id}.r', d.readBps);
-      history.push('disk.${d.id}.w', d.writeBps);
+      // 无方向速率源的平台（macOS）为 null：推 0 保持零底线走时。
+      history.push('disk.${d.id}.r', d.readBps ?? 0);
+      history.push('disk.${d.id}.w', d.writeBps ?? 0);
     }
     for (final n in s.nets) {
       history.push('net.${n.iface}.d', n.downBps);
@@ -117,10 +180,6 @@ class AppState extends ChangeNotifier {
       final k = g.name.replaceAll(RegExp(r'\W+'), '');
       final usage = g.usage;
       if (usage != null) history.push('gpu.$k.usage', usage);
-      if (g.memUsedMiB != null) history.push('gpu.$k.mem', g.memPct);
-      for (final e in g.engines.entries) {
-        history.push('gpu.$k.e.${e.key}', e.value);
-      }
     }
   }
 
@@ -134,6 +193,7 @@ class AppState extends ChangeNotifier {
     tickMs = v;
     service.tick = Duration(milliseconds: v.round());
     _persist();
+    _startHistTimer();
     notifyListeners();
   }
 
@@ -144,20 +204,27 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setPaletteIndex(int i) {
-    paletteIndex = i;
-    _persist();
-    notifyListeners();
-  }
-
   /// 应用启动时读取的持久化设置。
   void applyLoaded(Map<String, dynamic> m) {
-    final pi = m['paletteIndex'];
-    if (pi is int && pi >= 0 && pi < 6) paletteIndex = pi;
+    final modeStr = m['themeMode'];
+    if (modeStr is String) {
+      themeMode = switch (modeStr) {
+        'system' => ThemeMode.system,
+        'light' => ThemeMode.light,
+        _ => ThemeMode.dark,
+      };
+    } else {
+      // 旧版设置迁移：paletteIndex 5 = Paper（浅色），其余深色方案 → 深色。
+      final pi = m['paletteIndex'];
+      if (pi is int && pi == 5) themeMode = ThemeMode.light;
+    }
     final t = m['tickMs'];
     if (t is num && t > 0) {
       tickMs = t.toDouble();
       service.tick = Duration(milliseconds: t.toInt());
+      // 历史推样定时器按 tick 重启：否则重启后仍以默认 1s 推样，
+      // 与采样节奏脱节（重复柱/漏采）。
+      _startHistTimer();
     }
     final pt = m['procTickMs'];
     if (pt is num && pt > 0) {
@@ -168,26 +235,24 @@ class AppState extends ChangeNotifier {
     if (tm is bool) treeMode = tm;
     final gb = m['groupByName'];
     if (gb is bool) groupByName = gb;
-    final gs = m['graphStyle'];
-    if (gs is int && gs >= 0 && gs <= 2) graphStyle = gs;
     final hb = m['hiddenBoxes'];
     if (hb is List) {
       hiddenBoxes
         ..clear()
         ..addAll(hb.whereType<String>().where(allBoxes.contains));
     }
+    _syncHostWatch();
     notifyListeners();
   }
 
   void _persist() {
     SettingsStore.save({
-      'paletteIndex': paletteIndex,
+      'themeMode': themeMode.name,
       'tickMs': tickMs,
       'procTickMs': procTickMs,
       'treeMode': treeMode,
       'groupByName': groupByName,
       'hiddenBoxes': hiddenBoxes.toList(),
-      'graphStyle': graphStyle,
     });
   }
 
@@ -244,8 +309,10 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _histTimer?.cancel();
+    _hostTimer?.cancel();
     _sub?.cancel();
     super.dispose();
   }
 }
-

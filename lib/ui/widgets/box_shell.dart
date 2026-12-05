@@ -4,6 +4,9 @@ import '../theme/palette.dart';
 
 /// 总览盒壳：圆角渐变表面 + 悬停辉光 + 头部（图标/标题/右侧值）+ 内容区。
 /// 鼠标优先：左键点击 [onTap]，右键 [onSecondaryTap]。
+///
+/// [fill] 为 true 时内容区占满剩余高度（进程页等整页表格用，
+/// 需要父级提供有界高度约束）；默认 false = 收缩包裹（可放入滚动视图）。
 class BoxShell extends StatefulWidget {
   const BoxShell({
     super.key,
@@ -14,7 +17,8 @@ class BoxShell extends StatefulWidget {
     this.child,
     this.onTap,
     this.onSecondaryTap,
-    this.padding = const EdgeInsets.fromLTRB(14, 10, 14, 12),
+    this.padding = const EdgeInsets.fromLTRB(12, 8, 12, 8),
+    this.fill = false,
   });
 
   final ResmgrPalette palette;
@@ -25,6 +29,7 @@ class BoxShell extends StatefulWidget {
   final VoidCallback? onTap;
   final VoidCallback? onSecondaryTap;
   final EdgeInsets padding;
+  final bool fill;
 
   @override
   State<BoxShell> createState() => _BoxShellState();
@@ -74,7 +79,7 @@ class _BoxShellState extends State<BoxShell> {
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
+            mainAxisSize: widget.fill ? MainAxisSize.max : MainAxisSize.min,
             children: [
               Row(
                 children: [
@@ -93,10 +98,23 @@ class _BoxShellState extends State<BoxShell> {
                   if (widget.trailing != null) widget.trailing!,
                 ],
               ),
-              const SizedBox(height: 8),
-              Container(height: 1, color: p.border),
-              const SizedBox(height: 8),
-              if (widget.child != null) widget.child!,
+              const SizedBox(height: 6),
+              // 强调色渐隐分隔线（左实右虚，比纯灰线精致）
+              Container(
+                height: 1,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      p.accent.withValues(alpha: 0.55),
+                      p.border.withValues(alpha: 0.9),
+                      p.border.withValues(alpha: 0.25),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (widget.child != null)
+                widget.fill ? Expanded(child: widget.child!) : widget.child!,
             ],
           ),
         ),
@@ -105,9 +123,14 @@ class _BoxShellState extends State<BoxShell> {
   }
 }
 
-/// 表格外观的"头部芯片"：小圆角标签显示实时值。
+/// 表格外观的"头部芯片"：小方角标签显示实时值（与盒壳/芯片风格一致）。
 class ValueChip extends StatelessWidget {
-  const ValueChip({super.key, required this.palette, required this.text, this.color});
+  const ValueChip({
+    super.key,
+    required this.palette,
+    required this.text,
+    this.color,
+  });
 
   final ResmgrPalette palette;
   final String text;
@@ -120,7 +143,7 @@ class ValueChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: c.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.zero,
         border: Border.all(color: c.withValues(alpha: 0.35)),
       ),
       child: Text(

@@ -1,0 +1,134 @@
+# resmgr 发布流水线：推送 v* 标签触发。
+# 流程：测试 → 三端构建（Windows/macOS latest，Ubuntu 26.04）→ 打包 →
+# 从 CHANGELOG 提取说明并创建 GitHub Release，附三端安装包。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: 3.50.1
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: 发布前测试（ubuntu-26.04）
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Flutter ${{ env.FLUTTER_VERSION }}
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/flutter/bin/cache/dart-sdk/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build-windows:
+    name: 构建并打包 Windows
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Flutter ${{ env.FLUTTER_VERSION }}
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\flutter\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\flutter\bin\cache\dart-sdk\bin"
+      - run: flutter config --no-analytics --enable-windows-desktop
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: 打包 zip
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}" -replace '^v', ''
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "resmgr-$ver-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows
+          path: resmgr-*-windows-x64.zip
+
+  build-macos:
+    name: 构建并打包 macOS
+    runs-on: macos-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Flutter ${{ env.FLUTTER_VERSION }}
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/flutter/bin/cache/dart-sdk/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics --enable-macos-desktop
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: 打包 zip
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/resmgr.app "resmgr-$VER-macos-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-macos
+          path: resmgr-*-macos-arm64.zip
+
+  build-linux:
+    name: 构建并打包 Linux
+    runs-on: ubuntu-26.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build libgtk-3-dev
+      - name: 安装 Flutter ${{ env.FLUTTER_VERSION }}
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/flutter/bin/cache/dart-sdk/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics --enable-linux-desktop
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: 打包 tar.gz
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          tar -czf "resmgr-$VER-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux
+          path: resmgr-*-linux-x64.tar.gz
+
+  release:
+    name: 创建 GitHub Release
+    runs-on: ubuntu-26.04
+    needs: [build-windows, build-macos, build-linux]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+      - name: 从 CHANGELOG 提取发布说明
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          awk -v header="## $VER" 'index($0, header) == 1 {found=1; next} /^## / || /^### / {found=0} found' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "（CHANGELOG 未找到 $VER 小节，使用自动生成的说明）" > release-notes.md
+            echo "USE_GENERATED=1" >> "$GITHUB_ENV"
+          fi
+      - name: 创建 Release 并上传三端安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${USE_GENERATED:-0}" = "1" ]; then
+            gh release create "$GITHUB_REF_NAME" --title "resmgr ${GITHUB_REF_NAME#v}" --generate-notes resmgr-*
+          else
+            gh release create "$GITHUB_REF_NAME" --title "resmgr ${GITHUB_REF_NAME#v}" --notes-file release-notes.md resmgr-*
+          fi

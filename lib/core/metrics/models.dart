@@ -59,7 +59,8 @@ class MemStat {
   final int? swapUsedMiB;
 
   double get usedPct => totalMiB == 0 ? 0 : usedMiB / totalMiB * 100;
-  double get swapPct => (swapTotalMiB ?? 0) == 0 ? 0 : (swapUsedMiB ?? 0) / swapTotalMiB! * 100;
+  double get swapPct =>
+      (swapTotalMiB ?? 0) == 0 ? 0 : (swapUsedMiB ?? 0) / swapTotalMiB! * 100;
 
   @override
   String toString() =>
@@ -81,19 +82,23 @@ class DiskStat {
 
   final String id;
   final String name;
-  final double readBps;
-  final double writeBps;
+
+  /// 读/写速率（B/s）。平台无方向速率源时为 null（如 macOS iostat
+  /// 仅有 KB/t、tps、MB/s 总量列），UI 优雅隐藏，绝不显示假数据。
+  final double? readBps;
+  final double? writeBps;
   final String? model;
   final int? sizeBytes;
   final int? freeBytes;
   final double? tempC;
 
-  double get usedPct =>
-      (sizeBytes ?? 0) == 0 ? 0 : (sizeBytes! - (freeBytes ?? 0)) / sizeBytes! * 100;
+  double get usedPct => (sizeBytes ?? 0) == 0
+      ? 0
+      : (sizeBytes! - (freeBytes ?? 0)) / sizeBytes! * 100;
 
   @override
   String toString() =>
-      'DISK $name R=${readBps.toStringAsFixed(0)}B/s W=${writeBps.toStringAsFixed(0)}B/s '
+      'DISK $name R=${readBps?.toStringAsFixed(0) ?? '?'}B/s W=${writeBps?.toStringAsFixed(0) ?? '?'}B/s '
       'used=${usedPct.toStringAsFixed(0)}%${tempC == null ? '' : ' temp=${tempC!.toStringAsFixed(0)}C'}';
 }
 
@@ -102,11 +107,15 @@ class NetStat {
     required this.iface,
     required this.downBps,
     required this.upBps,
+    this.devName,
     this.totalDownBytes,
     this.totalUpBytes,
   });
 
   final String iface;
+
+  /// 网卡硬件设备名（DriverDesc），与连接友好名并列展示。
+  final String? devName;
   final double downBps;
   final double upBps;
   final int? totalDownBytes;
@@ -126,6 +135,9 @@ class GpuStat {
     this.memTotalMiB,
     this.tempC,
     this.powerW,
+    this.memUtilPct,
+    this.fanPct,
+    this.clockMhz,
     this.engines = const {},
   });
 
@@ -137,6 +149,15 @@ class GpuStat {
   final int? memTotalMiB;
   final double? tempC;
   final double? powerW;
+
+  /// 显存控制器占用 0..100（nvidia-smi utilization.memory）。
+  final double? memUtilPct;
+
+  /// 风扇转速百分比（无风扇设备为 null）。
+  final double? fanPct;
+
+  /// 当前核心频率 MHz。
+  final double? clockMhz;
 
   /// 每引擎占用（键如 3D / Copy / VideoDecode / VideoEncode / Compute）。
   final Map<String, double> engines;
@@ -238,10 +259,13 @@ class SystemInfo {
 }
 
 /// 一次完整采样快照。
+///
+/// [info] 可空：启动初期系统信息（静态 WMID 查询）尚未返回时，
+/// 服务会先推送一份"骨架快照"让 UI 立即渲染布局，随后逐步填充数据。
 class Snapshot {
   const Snapshot({
     required this.at,
-    required this.info,
+    this.info,
     this.cpu,
     this.mem,
     this.disks = const [],
@@ -249,16 +273,21 @@ class Snapshot {
     this.gpus = const [],
     this.procs = const [],
     this.battery,
+    this.slow = false,
   });
 
   final DateTime at;
-  final SystemInfo info;
+  final SystemInfo? info;
   final CpuStat? cpu;
   final MemStat? mem;
   final List<DiskStat> disks;
   final List<NetStat> nets;
   final List<GpuStat> gpus;
   final List<ProcStat> procs;
+
+  /// 慢组（procs）快照标志：仅用于区分推送来源；UI 历史缓冲由
+  /// 自身 1s 定时器按 tick 设置采样（与快照推送节奏解耦），不据此过滤。
+  final bool slow;
 
   /// 笔记本电池；台式机为 null。
   final BatteryStat? battery;

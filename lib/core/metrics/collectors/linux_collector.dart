@@ -31,8 +31,6 @@ class LinuxCollector implements ResourceCollector {
     }
   }
 
-
-
   @override
   Future<SystemInfo> info() async {
     final osRelease = await _read('/etc/os-release') ?? '';
@@ -50,7 +48,9 @@ class LinuxCollector implements ResourceCollector {
     for (final line in cpuinfo.split('\n')) {
       if (line.startsWith('processor')) logical++;
       if (line.startsWith('model name') && cpuName == 'CPU') {
-        cpuName = line.split(':').length > 1 ? line.split(':').sublist(1).join(':').trim() : cpuName;
+        cpuName = line.split(':').length > 1
+            ? line.split(':').sublist(1).join(':').trim()
+            : cpuName;
       }
     }
     // 物理核心：unique (physical id, core id)
@@ -106,7 +106,9 @@ class LinuxCollector implements ResourceCollector {
       if (p == null) return 0;
       final dTotal = _sum(c) - _sum(p);
       if (dTotal <= 0) return 0;
-      final idle = (c[3] + (c.length > 4 ? c[4] : 0)) - (p[3] + (p.length > 4 ? p[4] : 0));
+      final idle =
+          (c[3] + (c.length > 4 ? c[4] : 0)) -
+          (p[3] + (p.length > 4 ? p[4] : 0));
       return ((dTotal - idle) / dTotal * 100).clamp(0, 100);
     }
 
@@ -121,14 +123,18 @@ class LinuxCollector implements ResourceCollector {
       final t = int.tryParse(((await _read('${z.path}/temp')) ?? '').trim());
       if (t == null) continue;
       final c = t / 1000.0;
-      if (type.contains('pkg') || type.contains('cpu') || type.contains('core') || type.contains('x86')) {
+      if (type.contains('pkg') ||
+          type.contains('cpu') ||
+          type.contains('core') ||
+          type.contains('x86')) {
         temp = c;
         break;
       }
       temp ??= c;
     }
 
-    final load = (await _read('/proc/loadavg'))?.split(RegExp(r'\s+')) ?? const [];
+    final load =
+        (await _read('/proc/loadavg'))?.split(RegExp(r'\s+')) ?? const [];
     final loadAvg = [
       double.tryParse(load.isNotEmpty ? load[0] : '') ?? 0,
       double.tryParse(load.length > 1 ? load[1] : '') ?? 0,
@@ -147,7 +153,10 @@ class LinuxCollector implements ResourceCollector {
     final totalLabel = 'cpu';
     final cores = <CoreStat>[];
     final labels = cur.keys.where((k) => k != totalLabel).toList()
-      ..sort((a, b) => int.parse(a.substring(3)).compareTo(int.parse(b.substring(3))));
+      ..sort(
+        (a, b) =>
+            int.parse(a.substring(3)).compareTo(int.parse(b.substring(3))),
+      );
     for (final l in labels) {
       cores.add(CoreStat(usage: usageOf(l)));
     }
@@ -190,9 +199,13 @@ class LinuxCollector implements ResourceCollector {
   Future<List<DiskStat>> disks() async {
     final txt = await _read('/proc/diskstats');
     if (txt == null) return const [];
-    final wholeDisk = RegExp(r'^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]+|mmcblk\d+)$');
+    final wholeDisk = RegExp(
+      r'^(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|xvd[a-z]+|mmcblk\d+)$',
+    );
     final now = DateTime.now();
-    final dt = _prevDisk.isEmpty ? 0.0 : now.difference(_lastDiskTime).inMilliseconds / 1000.0;
+    final dt = _prevDisk.isEmpty
+        ? 0.0
+        : now.difference(_lastDiskTime).inMilliseconds / 1000.0;
     final cur = <String, List<int>>{};
     for (final line in txt.split('\n')) {
       final parts = line.trim().split(RegExp(r'\s+'));
@@ -229,9 +242,21 @@ class LinuxCollector implements ResourceCollector {
       if (h is! Directory) continue;
       final name = (await _read('${h.path}/name'))?.trim() ?? '';
       if (!name.startsWith('nvme')) continue;
-      final t = int.tryParse(((await _read('${h.path}/temp1_input')) ?? '').trim());
+      final t = int.tryParse(
+        ((await _read('${h.path}/temp1_input')) ?? '').trim(),
+      );
       if (t != null) {
-        for (final d in cur.keys.where((k) => k.startsWith('nvme'))) {
+        // 经 device 符号链接定位对应 nvme 控制器（如 nvme0），
+        // 避免把同一传感器温度串给所有 nvme 盘；ctrl 匹配需带 n
+        // （nvme1 不能匹配 nvme10n1）。
+        String? ctrl;
+        try {
+          ctrl = (await Link(
+            '${h.path}/device',
+          ).resolveSymbolicLinks()).split('/').last;
+        } catch (_) {}
+        if (ctrl == null) continue;
+        for (final d in cur.keys.where((k) => k.startsWith('${ctrl}n'))) {
           diskTemp.putIfAbsent(d, () => t / 1000.0);
         }
       }
@@ -245,15 +270,17 @@ class LinuxCollector implements ResourceCollector {
         r = (entry.value[0] - p[0]) * 512 / dt;
         w = (entry.value[1] - p[1]) * 512 / dt;
       }
-      result.add(DiskStat(
-        id: entry.key,
-        name: entry.key,
-        readBps: r,
-        writeBps: w,
-        sizeBytes: size[entry.key],
-        freeBytes: free[entry.key],
-        tempC: diskTemp[entry.key],
-      ));
+      result.add(
+        DiskStat(
+          id: entry.key,
+          name: entry.key,
+          readBps: r,
+          writeBps: w,
+          sizeBytes: size[entry.key],
+          freeBytes: free[entry.key],
+          tempC: diskTemp[entry.key],
+        ),
+      );
     }
     result.sort((a, b) => a.id.compareTo(b.id));
     return result;
@@ -263,7 +290,9 @@ class LinuxCollector implements ResourceCollector {
 
   static String? _toDiskName(String dev) {
     // nvme0n1p2 -> nvme0n1 ; sda1 -> sda ; mmcblk0p1 -> mmcblk0
-    final m = RegExp(r'^(nvme\d+n\d+|mmcblk\d+|sd[a-z]|vd[a-z]|xvd[a-z])(p?\d+)?$').firstMatch(dev);
+    final m = RegExp(
+      r'^(nvme\d+n\d+|mmcblk\d+|sd[a-z]|vd[a-z]|xvd[a-z])(p?\d+)?$',
+    ).firstMatch(dev);
     return m?.group(1);
   }
 
@@ -288,20 +317,24 @@ class LinuxCollector implements ResourceCollector {
       final p = prev[e.key];
       double d = 0, u = 0;
       if (p != null && dt > 0 && e.key != 'lo') {
-        d = (e.value[0] - p[0]) / dt;
-        u = (e.value[1] - p[1]) / dt;
-        if (dt > 0) {
-          _netDownTotal[e.key] = (_netDownTotal[e.key] ?? 0) + (d * dt).round();
-          _netUpTotal[e.key] = (_netUpTotal[e.key] ?? 0) + (u * dt).round();
-        }
+        // 计数器重置（接口重建）时差值可能为负：钳 0 且不计入累计，
+        // 与 Windows 侧 dIn >= 0 守卫口径一致。
+        final dd = e.value[0] - p[0];
+        final du = e.value[1] - p[1];
+        d = dd > 0 ? dd / dt : 0;
+        u = du > 0 ? du / dt : 0;
+        _netDownTotal[e.key] = (_netDownTotal[e.key] ?? 0) + (d * dt).round();
+        _netUpTotal[e.key] = (_netUpTotal[e.key] ?? 0) + (u * dt).round();
       }
-      result.add(NetStat(
-        iface: e.key,
-        downBps: d,
-        upBps: u,
-        totalDownBytes: _netDownTotal[e.key],
-        totalUpBytes: _netUpTotal[e.key],
-      ));
+      result.add(
+        NetStat(
+          iface: e.key,
+          downBps: d,
+          upBps: u,
+          totalDownBytes: _netDownTotal[e.key],
+          totalUpBytes: _netUpTotal[e.key],
+        ),
+      );
     }
     _prevNet = cur;
     if (dt > 0) _prevNetTime = now;
@@ -319,15 +352,23 @@ class LinuxCollector implements ResourceCollector {
         final dev = Directory('${card.path}/device');
         if (!dev.existsSync()) continue;
         final busy = (await _read('${dev.path}/gpu_busy_percent'))?.trim();
-        final vramUsed = (await _read('${dev.path}/mem_info_vram_used'))?.trim();
-        final vramTotal = (await _read('${dev.path}/mem_info_vram_total'))?.trim();
+        final vramUsed = (await _read('${dev.path}/mem_info_vram_used'))
+            ?.trim();
+        final vramTotal = (await _read('${dev.path}/mem_info_vram_total'))
+            ?.trim();
         if (busy == null && vramUsed == null) continue;
-        result.add(GpuStat(
-          name: 'GPU',
-          usage: busy == null ? null : double.tryParse(busy),
-          memUsedMiB: vramUsed == null ? null : (int.tryParse(vramUsed) ?? 0) ~/ (1024 * 1024),
-          memTotalMiB: vramTotal == null ? null : (int.tryParse(vramTotal) ?? 0) ~/ (1024 * 1024),
-        ));
+        result.add(
+          GpuStat(
+            name: 'GPU',
+            usage: busy == null ? null : double.tryParse(busy),
+            memUsedMiB: vramUsed == null
+                ? null
+                : (int.tryParse(vramUsed) ?? 0) ~/ (1024 * 1024),
+            memTotalMiB: vramTotal == null
+                ? null
+                : (int.tryParse(vramTotal) ?? 0) ~/ (1024 * 1024),
+          ),
+        );
       }
     } catch (_) {}
     if (result.isEmpty) {
@@ -339,14 +380,16 @@ class LinuxCollector implements ResourceCollector {
         for (final line in nv.split('\n')) {
           final parts = line.split(',').map((e) => e.trim()).toList();
           if (parts.length < 6) continue;
-          result.add(GpuStat(
-            name: parts[0],
-            usage: double.tryParse(parts[1]),
-            memUsedMiB: int.tryParse(parts[2]),
-            memTotalMiB: int.tryParse(parts[3]),
-            tempC: double.tryParse(parts[4]),
-            powerW: double.tryParse(parts[5]),
-          ));
+          result.add(
+            GpuStat(
+              name: parts[0],
+              usage: double.tryParse(parts[1]),
+              memUsedMiB: int.tryParse(parts[2]),
+              memTotalMiB: int.tryParse(parts[3]),
+              tempC: double.tryParse(parts[4]),
+              powerW: double.tryParse(parts[5]),
+            ),
+          );
         }
       }
     }
@@ -435,19 +478,25 @@ class LinuxCollector implements ResourceCollector {
         if (dRead < 0) dRead = 0;
         if (dWrite < 0) dWrite = 0;
       }
-      list.add(ProcStat(
-        pid: e.key,
-        ppid: ppids[e.key] ?? 0,
-        name: names[e.key] ?? 'unknown',
-        cpuPct: cpuPct,
-        user: users[e.key],
-        cmdline: (cmds[e.key]?.isEmpty ?? true) ? null : cmds[e.key],
-        rssBytes: r == null || r == 0 ? null : r,
-        memPct: _totalMemMiB == 0 || r == null ? null : r / 1024 / 1024 / _totalMemMiB * 100,
-        threads: threads[e.key] == null || threads[e.key] == 0 ? null : threads[e.key],
-        diskReadBps: dRead,
-        diskWriteBps: dWrite,
-      ));
+      list.add(
+        ProcStat(
+          pid: e.key,
+          ppid: ppids[e.key] ?? 0,
+          name: names[e.key] ?? 'unknown',
+          cpuPct: cpuPct,
+          user: users[e.key],
+          cmdline: (cmds[e.key]?.isEmpty ?? true) ? null : cmds[e.key],
+          rssBytes: r == null || r == 0 ? null : r,
+          memPct: _totalMemMiB == 0 || r == null
+              ? null
+              : r / 1024 / 1024 / _totalMemMiB * 100,
+          threads: threads[e.key] == null || threads[e.key] == 0
+              ? null
+              : threads[e.key],
+          diskReadBps: dRead,
+          diskWriteBps: dWrite,
+        ),
+      );
     }
     _prevProc = cur;
     _prevProcIo = io;
@@ -474,15 +523,21 @@ class LinuxCollector implements ResourceCollector {
       if (!ps.existsSync()) return null;
       for (final e in ps.listSync()) {
         final name = e.path.split('/').last;
-        if (!name.startsWith('BAT') && !name.startsWith('battery') && !name.startsWith('batt')) {
+        if (!name.startsWith('BAT') &&
+            !name.startsWith('battery') &&
+            !name.startsWith('batt')) {
           continue;
         }
         if (e is! Directory) continue;
         final cap = (await _read('${e.path}/capacity'))?.trim();
         if (cap == null) continue;
         final status = (await _read('${e.path}/status'))?.trim() ?? '';
-        final te = int.tryParse((await _read('${e.path}/time_to_empty_now'))?.trim() ?? '');
-        final tf = int.tryParse((await _read('${e.path}/time_to_full_now'))?.trim() ?? '');
+        final te = int.tryParse(
+          (await _read('${e.path}/time_to_empty_now'))?.trim() ?? '',
+        );
+        final tf = int.tryParse(
+          (await _read('${e.path}/time_to_full_now'))?.trim() ?? '',
+        );
         return BatteryStat(
           percent: (int.tryParse(cap) ?? 0).clamp(0, 100),
           charging: status == 'Charging',
