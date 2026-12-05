@@ -211,14 +211,14 @@ class WindowsCollector implements ResourceCollector {
               .where((l) => l.trim().isNotEmpty)
               .toList();
           if (lines.isNotEmpty) {
-            final header = lines.first.trim().split(',');
+            final header = splitWmicCsvLine(lines.first.trim());
             final ni = header.indexOf('Name');
             final ri = header.indexOf('BytesReceivedPersec');
             final si = header.indexOf('BytesSentPersec');
             if (ni >= 0 && ri >= 0 && si >= 0) {
               final map = <String, (double, double)>{};
               for (final l in lines.skip(1)) {
-                final f = l.trim().split(',');
+                final f = splitWmicCsvLine(l.trim());
                 if (f.length != header.length) continue;
                 final r = double.tryParse(f[ri]);
                 final sn = double.tryParse(f[si]);

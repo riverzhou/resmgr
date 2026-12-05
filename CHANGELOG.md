@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1（2026-12-06）
+
+- **修复**：wmic CSV 解析改引号感知切分（`splitWmicCsvLine`）：网卡友好名
+  含逗号时此前整行被错切丢弃，在 NET 严格过滤下导致该卡（即使 Connected）
+  整体隐藏；现正确解析。`_netRates` 速率表解析同源修复。
+
 ## 1.0.0（2026-12-05）
 
 首个正式版：跨平台资源 / 任务管理器（Windows / macOS / Linux），纯 Dart +

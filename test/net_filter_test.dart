@@ -5,7 +5,7 @@ import 'package:resmgr/core/metrics/collectors/linux_collector.dart'
 import 'package:resmgr/core/metrics/collectors/macos_collector.dart'
     show parseIfconfigActive;
 import 'package:resmgr/core/metrics/collectors/win_sys.dart'
-    show winNetKeepStatus;
+    show splitWmicCsvLine, winNetKeepStatus;
 
 /// 网卡展示过滤纯函数回归：三端"仅启用/已连接网卡"口径。
 void main() {
@@ -44,6 +44,33 @@ void main() {
     });
     test('空输出（命令失败）返回 null 降级不过滤', () {
       expect(parseIfconfigActive([]), isNull);
+    });
+  });
+
+  group('Windows splitWmicCsvLine', () {
+    test('普通行按逗号切分', () {
+      expect(splitWmicCsvLine('NUCI9,{F7EB-AB},Bluetooth PAN,0'), [
+        'NUCI9',
+        '{F7EB-AB}',
+        'Bluetooth PAN',
+        '0',
+      ]);
+    });
+    test('含逗号字段加引号：引号内不切分且剥离包裹引号', () {
+      expect(splitWmicCsvLine('NUCI9,"{GUID-1}","Name, Inc.",2'), [
+        'NUCI9',
+        '{GUID-1}',
+        'Name, Inc.',
+        '2',
+      ]);
+    });
+    test('空字段保留占位（列位对齐）', () {
+      expect(splitWmicCsvLine('NUCI9,,WAN Miniport (IP),'), [
+        'NUCI9',
+        '',
+        'WAN Miniport (IP)',
+        '',
+      ]);
     });
   });
 

@@ -573,6 +573,29 @@ final Map<String, (String, String)> _nameCache = {};
 /// GUID(大写) → WMI NetConnectionStatus；2=已连接。30s 缓存。
 final Map<String, int> _connStatus = {};
 
+/// wmic CSV 单行切分（引号感知状态机，纯函数便于测试）：wmic 对含逗号/
+/// 空格等特殊字符的字段加双引号（内嵌引号不转义），裸按逗号切分会把
+/// 「Name 含逗号的网卡」整行错切丢弃 → 该卡在严格过滤下被当无 WMI 行
+/// 隐藏（D1）。引号内逗号不切分；包裹引号剥离。
+List<String> splitWmicCsvLine(String line) {
+  final out = <String>[];
+  final buf = StringBuffer();
+  var inQuotes = false;
+  for (var i = 0; i < line.length; i++) {
+    final c = line[i];
+    if (c == '"') {
+      inQuotes = !inQuotes;
+    } else if (c == ',' && !inQuotes) {
+      out.add(buf.toString());
+      buf.clear();
+    } else {
+      buf.write(c);
+    }
+  }
+  out.add(buf.toString());
+  return out;
+}
+
 /// 网卡是否展示（纯函数，便于测试）：缓存非空时只保留
 /// NetConnectionStatus==2（Connected，MSDN Win32_NetworkAdapter 枚举：
 /// 0 断开 / 4 硬件不存在 / 5 硬件禁用 / 7 媒体断开等一律隐藏；隧道伪接口
@@ -606,7 +629,7 @@ Future<void> winConnectedGuids() async {
         .where((l) => l.trim().isNotEmpty)
         .toList();
     if (lines.isEmpty) return;
-    final header = lines.first.trim().split(',');
+    final header = splitWmicCsvLine(lines.first.trim());
     final gi = header.indexOf('GUID');
     final si = header.indexOf('NetConnectionStatus');
     final ni = header.indexOf('Name');
@@ -614,7 +637,7 @@ Future<void> winConnectedGuids() async {
     final map = <String, int>{};
     final names = <String, String>{};
     for (final l in lines.skip(1)) {
-      final f = l.trim().split(',');
+      final f = splitWmicCsvLine(l.trim());
       if (f.length != header.length) continue;
       final st = int.tryParse(f[si]);
       final g = f[gi].replaceAll('{', '').replaceAll('}', '').toUpperCase();
