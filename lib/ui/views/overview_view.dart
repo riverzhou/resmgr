@@ -12,8 +12,8 @@ import '../widgets/graph.dart';
 ///
 /// 布局（流式铺满窗口；小于 1200x820 时等比缩放兜底）：
 /// - 第一行：GPU 盒 + CPU 盒 + CPU 信息面板（每核网格/Load），三等分等宽
-/// - 第二行：左栏 mem / disks / net / io（mem/net/io 为 flex 子级，
-///   disks 为固有高度紧凑盒），右栏 proc 全量进程表独占整块
+/// - 第二行：左栏 mem / disks / net / io（均为 flex 子级获得有界高度，
+///   盒内"均分铺满 / 滚动兜底"二分支），右栏 proc 全量进程表独占整块
 /// 所有图形为离散色块像素风（btop braille 观感），等宽字体、方角盒。
 ///
 /// 启动即渲染：快照未就绪时以空骨架渲染同一布局，各盒显示"采集中…"。
@@ -36,10 +36,9 @@ class OverviewView extends StatelessWidget {
     final showNet = !state.isBoxHidden('net');
     final showProc = !state.isBoxHidden('proc');
 
-    // 左栏：mem / net / io 为 flex 子级（获得有界高度，盒内"均分铺满 /
-    // 滚动兜底"两分支才成立）；disks 为固有高度紧凑盒（盒高贴内容）。
-    // 非 flex 子级在 Column 中收到无界高度约束，内部 Expanded 会触发
-    // RenderFlex 断言/退化，故 disks 盒内不得用 Expanded。
+    // 左栏四盒均为 flex 子级（获得有界高度，盒内"均分铺满 / 滚动兜底"
+    // 两分支才成立）；盒壳一律 fill:true（fill:false 的 Column 非 flex
+    // 子级恒收无界主约束，分支判定永不成立）。
     final colA = <Widget>[
       if (showMem)
         Expanded(
