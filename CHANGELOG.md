@@ -18,9 +18,12 @@
 - **采集**：Windows 纯 FFI（PDH / toolhelp / GetProcessTimes /
   GetProcessMemoryInfo / TokenUser / GetIfEntry / typeperf / wmic /
   nvidia-smi 兜底）；macOS（mach / sysctl / top / iostat / netstat / pmset）；
-  Linux（/proc /sys）；平台不支持的指标优雅隐藏，绝不假数据。
-- **质量**：flutter analyze 零告警；36 项单元 / 视图 / 富数据 / 托盘像素测试；
-  全库两轮审计修复（FFI 结构体布局与生命周期、布局约束有界化、托盘图标内存
+  Linux（/proc /sys）；平台不支持的指标优雅隐藏，绝不假数据。NET 仅展示
+  启用且已连接的网卡（Windows WMI NetConnectionStatus=Connected /
+  macOS ifconfig RUNNING 或 status: active / Linux operstate
+  up/dormant/unknown），禁用、未插线、隧道伪接口与回环一律隐藏。
+- **质量**：flutter analyze 零告警；43 项单元 / 视图 / 富数据 / 托盘像素 /
+  网卡过滤测试；全库四轮审计修复（FFI 结构体布局与生命周期、布局约束有界化、托盘图标内存
   语义、D-Bus 规范补全、超时 kill 兜底）；GitHub Actions 三端 CI（analyze /
   test / 构建）与 v* 标签发布打包。
 

@@ -307,8 +307,11 @@ class LinuxCollector implements ResourceCollector {
       final idx = line.indexOf(':');
       if (idx < 0) continue;
       final iface = line.substring(0, idx).trim();
+      if (iface == 'lo') continue; // 回环彻底排除（非网卡）。
       final parts = line.substring(idx + 1).trim().split(RegExp(r'\s+'));
       if (parts.length < 10) continue;
+      final st = await _read('/sys/class/net/$iface/operstate');
+      if (st != null && !linuxKeepOperState(st.trim())) continue;
       cur[iface] = [int.tryParse(parts[0]) ?? 0, int.tryParse(parts[8]) ?? 0];
     }
     final prev = _prevNet;
@@ -316,7 +319,7 @@ class LinuxCollector implements ResourceCollector {
     for (final e in cur.entries) {
       final p = prev[e.key];
       double d = 0, u = 0;
-      if (p != null && dt > 0 && e.key != 'lo') {
+      if (p != null && dt > 0) {
         // 计数器重置（接口重建）时差值可能为负：钳 0 且不计入累计，
         // 与 Windows 侧 dIn >= 0 守卫口径一致。
         final dd = e.value[0] - p[0];
@@ -568,3 +571,9 @@ extension _ListSyncSafe on Directory {
     }
   }
 }
+
+/// `/sys/class/net/<iface>/operstate` 展示判定（纯函数，便于测试）：
+/// up（链路通）/ dormant（已启用待转发，如 802.1X 认证中）/ unknown（虚拟
+/// 接口无载波信息）保留；down / lowerlayerdown（禁用或无载波）隐藏。
+bool linuxKeepOperState(String s) =>
+    s == 'up' || s == 'dormant' || s == 'unknown';

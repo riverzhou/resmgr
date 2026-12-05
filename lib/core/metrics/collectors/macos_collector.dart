@@ -221,6 +221,11 @@ class MacOSCollector implements ResourceCollector {
 
   @override
   Future<List<NetStat>> nets() async {
+    // 仅展示链路启用的网卡：禁用/未插线/未关联的接口（ifconfig 无 RUNNING
+    // 且非 status: active）隐藏；ifconfig 不可用时降级不过滤。
+    final active = parseIfconfigActive(
+      await _shell.lines('ifconfig', const []),
+    );
     final out = await _shell.lines('netstat', ['-ib']);
     final now = DateTime.now();
     final dt = now.difference(_prevNetTime).inMilliseconds / 1000.0;
@@ -249,6 +254,7 @@ class MacOSCollector implements ResourceCollector {
         if (headCols > 0 && parts.length != headCols) continue;
         final iface = parts.first;
         if (iface == 'lo0') continue;
+        if (active != null && !active.contains(iface)) continue;
         final ib = int.tryParse(parts[inIdx]);
         final ob = int.tryParse(parts[outIdx]);
         if (ib == null || ob == null) continue;
@@ -425,4 +431,39 @@ class MacOSCollector implements ResourceCollector {
     r = await _shell.run('kill', ['-KILL', '$pid']);
     return r != null;
   }
+}
+
+/// 解析 ifconfig 输出：返回链路激活（flags 含 RUNNING 或块内 status: active）
+/// 的接口名集合；输出为空（命令失败）返回 null，调用方降级为不过滤。
+Set<String>? parseIfconfigActive(List<String> lines) {
+  final set = <String>{};
+  String? cur;
+  var curActive = false;
+  void flush() {
+    if (cur != null && curActive) set.add(cur!);
+    cur = null;
+    curActive = false;
+  }
+
+  for (final l in lines) {
+    final m = RegExp(r'^([A-Za-z0-9._/-]+):\s+flags=\d+<([^>]*)>')
+        .firstMatch(l);
+    if (m != null) {
+      flush();
+      cur = m.group(1);
+      curActive = m.group(2)!.split(',').contains('RUNNING');
+      continue;
+    }
+    final t = l.trim();
+    // 精确令牌匹配：'status: inactive' 含子串 active，不能用 contains。
+    final toks = t.split(RegExp(r'\s+'));
+    if (cur != null &&
+        toks.first == 'status:' &&
+        toks.length > 1 &&
+        toks.last == 'active') {
+      curActive = true;
+    }
+  }
+  flush();
+  return set.isEmpty ? null : set;
 }

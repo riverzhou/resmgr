@@ -573,6 +573,13 @@ final Map<String, (String, String)> _nameCache = {};
 /// GUID(大写) → WMI NetConnectionStatus；2=已连接。30s 缓存。
 final Map<String, int> _connStatus = {};
 
+/// 网卡是否展示（纯函数，便于测试）：缓存非空时只保留
+/// NetConnectionStatus==2（Connected，MSDN Win32_NetworkAdapter 枚举：
+/// 0 断开 / 4 硬件不存在 / 5 硬件禁用 / 7 媒体断开等一律隐藏；隧道伪接口
+/// 与幻影连接无 WMI 行 → st==null 同样隐藏）；缓存全空（wmic 缺失/失败）
+/// 降级放行全部，避免网络页永久空白。
+bool winNetKeepStatus(int? st, bool cacheEmpty) => cacheEmpty ? true : st == 2;
+
 /// GUID(大写) → 网卡硬件名（Win32_NetworkAdapter.Name）。
 final Map<String, String> _connNames = {};
 DateTime? _connStatusAt;
@@ -863,11 +870,10 @@ List<WinNet> winNetStats() {
       final e = dev.lastIndexOf('}');
       if (s < 0 || e <= s) continue;
       final guid = dev.substring(s + 1, e);
-      // 禁用/未连接的网卡不展示（WMI NetConnectionStatus 缓存，见
-      // winConnectedGuids）；缓存未就绪（st==null，如 wmic 缺失）时先放行，
-      // 否则网络页会永久空白。
+      // 禁用/未连接网卡与隧道伪接口不展示（WMI NetConnectionStatus 缓存，
+      // 见 winConnectedGuids / winNetKeepStatus）。
       final st = _connStatus[guid.toUpperCase()];
-      if (st != null && st != 2) continue;
+      if (!winNetKeepStatus(st, _connStatus.isEmpty)) continue;
       // 同一网卡可能对应多个 if 索引（计数器重复），按 GUID 去重。
       if (!seenGuids.add(guid)) continue;
       // 名字缓存只存成功结果（失败下次重试，避免一次注册表抖动永久空）。
