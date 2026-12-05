@@ -49,17 +49,14 @@ class OverviewView extends StatelessWidget {
             child: _MemBox(palette: p, state: state, snap: snap),
           ),
         ),
-      // disks 为 flex 子级 + 高度上限（8 盘紧凑盒）：盘数多时盒内
-      // 滚动兜底，不挤瘪 mem/net/io、不溢出 colA。
+      // disks 为 flex 子级（有界约束）：盘数多时盒内滚动兜底，
+      // 不挤瘪 mem/net/io、不溢出 colA。
       if (showDisk)
         Expanded(
           flex: 140,
           child: FadeIn(
             delay: 270,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 8 * 28 + 7 * 3 + 46),
-              child: _DisksBox(palette: p, state: state, snap: snap),
-            ),
+            child: _DisksBox(palette: p, state: state, snap: snap),
           ),
         ),
       if (showNet)
@@ -909,7 +906,7 @@ class _DisksBox extends StatelessWidget {
               ),
             )
           // 紧凑盒：高度充足时行均分铺满，不足时滚动兜底（colA
-          // flex 子级 + ConstrainedBox 保证有界约束）。
+          // Expanded flex 子级 + BoxShell fill:true 保证有界约束）。
           : LayoutBuilder(
               builder: (context, k) {
                 const rowH = 28.0;

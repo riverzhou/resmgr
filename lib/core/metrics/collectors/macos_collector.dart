@@ -56,11 +56,13 @@ class MacOSCollector implements ResourceCollector {
 
   @override
   Future<CpuStat> cpu() async {
-    // 注意：top 的 -n 是"最多显示进程数"，-n 0 会使进程行恒空
-    // （cpu() 只需摘要行用 -n 0 正确，此处必须列出进程）。
+    // top 的 -n 是"最多显示进程数"：cpu() 只需 "CPU usage:" 摘要行，
+    // -n 0（不输出进程行）省开销；procs() 则必须缺省（全部进程）。
     final out = await _shell.lines('top', [
       '-l',
       '2',
+      '-n',
+      '0',
       '-s',
       '1',
       '-F',
@@ -319,11 +321,10 @@ class MacOSCollector implements ResourceCollector {
 
   @override
   Future<List<ProcStat>> procs() async {
+    // 不传 -n：缺省显示全部进程（-n 0 会使进程行恒空，macOS 进程页全灭）。
     final out = await _shell.lines('top', [
       '-l',
       '2',
-      '-n',
-      '0',
       '-s',
       '1',
       '-stats',
