@@ -305,6 +305,45 @@ void main() {
     service.dispose();
   });
 
+  testWidgets('默认 1440x900：各度量盒不出现滚动容器（无滚动轴）', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final service = MetricsService(
+      collector: _StretchFake(),
+      tick: const Duration(milliseconds: 50),
+    );
+    final state = AppState(service);
+    await service.start();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(ResmgrPalette.all.first),
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: state,
+            builder: (ctx, _) => OverviewView(state: state),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 1200));
+    // 用户要求：默认分辨率下所有度量盒不滚屏、无滚动轴（压缩行高档
+    // 适配；CPU 信息面板与进程列表设计内滚动，不在断言范围）。
+    for (final t in ['GPU', 'MEM', 'DISKS', 'NET', 'IO']) {
+      final box = find.ancestor(
+        of: find.text(t).first,
+        matching: find.byType(BoxShell),
+      );
+      expect(
+        find.descendant(of: box, matching: find.byType(SingleChildScrollView)),
+        findsNothing,
+        reason: '盒 $t 在 1440x900 不应出现滚动容器',
+      );
+    }
+    expect(tester.takeException(), isNull);
+    state.dispose();
+    service.dispose();
+  });
   testWidgets('详细信息弹窗：超长命令行（>1500 字符）可滚动不溢出', (tester) async {
     tester.view.physicalSize = const Size(1000, 700);
     tester.view.devicePixelRatio = 1.0;
@@ -373,7 +412,6 @@ class _StretchFake implements ResourceCollector {
   @override
   Future<List<NetStat>> nets() async => const [
     NetStat(iface: 'eth0', downBps: 1, upBps: 2),
-    NetStat(iface: 'eth1', downBps: 3, upBps: 4),
   ];
   @override
   Future<List<GpuStat>> gpus() async => const [

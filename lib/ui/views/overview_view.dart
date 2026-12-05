@@ -52,7 +52,7 @@ class OverviewView extends StatelessWidget {
       // 不挤瘪 mem/net/io、不溢出 colA。
       if (showDisk)
         Expanded(
-          flex: 140,
+          flex: 120,
           child: FadeIn(
             delay: 270,
             child: _DisksBox(palette: p, state: state, snap: snap),
@@ -60,14 +60,14 @@ class OverviewView extends StatelessWidget {
         ),
       if (showNet)
         Expanded(
-          flex: 90,
+          flex: 80,
           child: FadeIn(
             delay: 330,
             child: _NetBox(palette: p, state: state, snap: snap),
           ),
         ),
       Expanded(
-        flex: 110,
+        flex: 150,
         child: FadeIn(
           delay: 390,
           child: _IoBox(palette: p, state: state, snap: snap),
@@ -436,6 +436,29 @@ class _GpuBox extends StatelessWidget {
                                   state: state,
                                   gpu: gpus[i],
                                   stretch: true,
+                                ),
+                              ),
+                            ],
+                          ],
+                        );
+                      }
+                      // 高度不足时压缩卡片高度适配（下限 minCard，默认
+                      // 分辨率不出现滚动轴）；连下限都放不下才滚动兜底。
+                      const minCard = 120.0;
+                      final h =
+                          (k.maxHeight - 8 * (gpus.length - 1)) / gpus.length;
+                      if (h >= minCard) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var i = 0; i < gpus.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 8),
+                              SizedBox(
+                                height: h,
+                                child: _GpuCard(
+                                  palette: p,
+                                  state: state,
+                                  gpu: gpus[i],
                                 ),
                               ),
                             ],
@@ -910,21 +933,39 @@ class _DisksBox extends StatelessWidget {
               builder: (context, k) {
                 const rowH = 28.0;
                 const gap = 3.0;
+                const minRow = 22.0;
                 final n = snap.disks.length;
                 final rows = [
                   for (final d in snap.disks) _DiskRow(palette: p, disk: d),
                 ];
-                if (k.maxHeight.isFinite &&
-                    k.maxHeight >= n * rowH + (n - 1) * gap) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < n; i++) ...[
-                        if (i > 0) const SizedBox(height: gap),
-                        Expanded(child: rows[i]),
+                // 三档高度自适应：高度充足均分铺满；不足时压缩行高适配
+                // （下限 minRow，保证默认分辨率不出现滚动轴）；连下限都
+                // 放不下才退盒内滚动兜底。
+                if (k.maxHeight.isFinite) {
+                  final avail = k.maxHeight;
+                  if (avail >= n * rowH + (n - 1) * gap) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < n; i++) ...[
+                          if (i > 0) const SizedBox(height: gap),
+                          Expanded(child: rows[i]),
+                        ],
                       ],
-                    ],
-                  );
+                    );
+                  }
+                  final h = (avail - (n - 1) * gap) / n;
+                  if (h >= minRow) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < n; i++) ...[
+                          if (i > 0) const SizedBox(height: gap),
+                          SizedBox(height: h, child: rows[i]),
+                        ],
+                      ],
+                    );
+                  }
                 }
                 return SingleChildScrollView(
                   child: Column(
@@ -1044,22 +1085,40 @@ class _NetBox extends StatelessWidget {
               builder: (context, k) {
                 const rowH = 38.0;
                 const gap = 4.0;
+                const minRow = 30.0;
                 final n = snap.nets.length;
                 final rows = [
                   for (final t in snap.nets)
                     _NetRow(palette: p, state: state, net: t),
                 ];
-                if (k.maxHeight.isFinite &&
-                    k.maxHeight >= n * rowH + (n - 1) * gap) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < n; i++) ...[
-                        if (i > 0) const SizedBox(height: gap),
-                        Expanded(child: rows[i]),
+                // 三档高度自适应：高度充足均分铺满；不足时压缩行高适配
+                // （下限 minRow，保证默认分辨率不出现滚动轴）；连下限都
+                // 放不下才退盒内滚动兜底。
+                if (k.maxHeight.isFinite) {
+                  final avail = k.maxHeight;
+                  if (avail >= n * rowH + (n - 1) * gap) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < n; i++) ...[
+                          if (i > 0) const SizedBox(height: gap),
+                          Expanded(child: rows[i]),
+                        ],
                       ],
-                    ],
-                  );
+                    );
+                  }
+                  final h = (avail - (n - 1) * gap) / n;
+                  if (h >= minRow) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < n; i++) ...[
+                          if (i > 0) const SizedBox(height: gap),
+                          SizedBox(height: h, child: rows[i]),
+                        ],
+                      ],
+                    );
+                  }
                 }
                 return SingleChildScrollView(
                   child: Column(
@@ -1216,22 +1275,40 @@ class _IoBox extends StatelessWidget {
               builder: (context, k) {
                 const rowH = 38.0;
                 const gap = 4.0;
+                const minRow = 30.0;
                 final n = snap.disks.length;
                 final rows = [
                   for (final d in snap.disks)
                     _IoRow(palette: p, state: state, disk: d),
                 ];
-                if (k.maxHeight.isFinite &&
-                    k.maxHeight >= n * rowH + (n - 1) * gap) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < n; i++) ...[
-                        if (i > 0) const SizedBox(height: gap),
-                        Expanded(child: rows[i]),
+                // 三档高度自适应：高度充足均分铺满；不足时压缩行高适配
+                // （下限 minRow，保证默认分辨率不出现滚动轴）；连下限都
+                // 放不下才退盒内滚动兜底。
+                if (k.maxHeight.isFinite) {
+                  final avail = k.maxHeight;
+                  if (avail >= n * rowH + (n - 1) * gap) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < n; i++) ...[
+                          if (i > 0) const SizedBox(height: gap),
+                          Expanded(child: rows[i]),
+                        ],
                       ],
-                    ],
-                  );
+                    );
+                  }
+                  final h = (avail - (n - 1) * gap) / n;
+                  if (h >= minRow) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < n; i++) ...[
+                          if (i > 0) const SizedBox(height: gap),
+                          SizedBox(height: h, child: rows[i]),
+                        ],
+                      ],
+                    );
+                  }
                 }
                 return SingleChildScrollView(
                   child: Column(
